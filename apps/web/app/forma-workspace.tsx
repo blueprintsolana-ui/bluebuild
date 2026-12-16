@@ -35,6 +35,7 @@ import { hasConversationHistory, loadProjectChatHistory } from "../lib/project-c
 import ChatAccessStatus, { type ChatAccessLoadState } from "./forma-workspace/chat-access-status";
 import { calculateProjectCostMetrics, resolveProjectComponentInstances } from "../lib/project-cost-metrics";
 import { useFormaAuth } from "../lib/forma-auth";
+import { guestToken } from "../lib/guest-session";
 import { GalleryImageRequests, GalleryPageCache, galleryPageKey } from "../lib/gallery-loading";
 import {
   isAuthOrSecurityHttpStatus,
@@ -1728,13 +1729,22 @@ export function FormaWorkspace({
   const currentRouteProjectId = pathnameProjectId || (pathname === null ? routeProjectId : null);
   const {
     authRequired,
-    getToken,
+    getToken: getAccountToken,
     identityKey: authIdentityKey,
     isLoaded: authLoaded,
-    isSignedIn,
+    isSignedIn: hasAccount,
+    isGuest,
     openSignIn,
     userImageUrl,
   } = useFormaAuth();
+  // Guests can make and open their own designs without signing in: this browser's
+  // guest token stands in for a sign-in. Sharing, launching a coin and account
+  // features still need a real sign-in, which the backend enforces.
+  const isSignedIn = hasAccount || isGuest;
+  const getToken = useCallback(
+    async (options?: { skipCache?: boolean }) => (hasAccount ? getAccountToken(options) : isGuest ? guestToken() : null),
+    [getAccountToken, hasAccount, isGuest]
+  );
   const chatStorageScope = authRequired ? `identity:${authIdentityKey}` : "local";
   const chatStorageScopeRef = useRef(chatStorageScope);
   useLayoutEffect(() => { chatStorageScopeRef.current = chatStorageScope; }, [chatStorageScope]);

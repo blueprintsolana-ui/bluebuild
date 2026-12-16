@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { ExternalLink } from "lucide-react";
 
@@ -32,7 +32,7 @@ function shortLink(url: string) {
 
 /** Launch coin tab: the inline launch form, or the coin once it exists. */
 export function LaunchCoinPanel({ projectId, title, description, images, preview }: LaunchCoinPanelProps) {
-  const { getToken, isLoaded } = useFormaAuth();
+  const { getToken, isGuest, isLoaded, openSignIn } = useFormaAuth();
   const [status, setStatus] = useState<LaunchpadProjectStatus | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -47,7 +47,7 @@ export function LaunchCoinPanel({ projectId, title, description, images, preview
   }, [getToken, projectId]);
 
   useEffect(() => {
-    if (!isLoaded) return;
+    if (!isLoaded || isGuest) return;
     let cancelled = false;
     (async () => {
       // Finish recording a launch that confirmed after the page was closed.
@@ -65,10 +65,29 @@ export function LaunchCoinPanel({ projectId, title, description, images, preview
     return () => {
       cancelled = true;
     };
-  }, [getToken, isLoaded, projectId, refresh]);
+  }, [getToken, isGuest, isLoaded, projectId, refresh]);
 
   let body;
-  if (!status) {
+  if (isGuest) {
+    // Guest designs are private to this browser until the designer signs in.
+    body = (
+      <LaunchUnavailable
+        title={title}
+        description={description}
+        preview={preview}
+        message="Sign in with your Solana wallet to launch a coin for this design. Your designs move into your account when you sign in."
+        action={
+          <button
+            type="button"
+            className="bb-launch-btn self-start"
+            onClick={() => openSignIn({ redirectUrl: typeof window !== "undefined" ? window.location.href : "/" })}
+          >
+            Connect wallet to launch
+          </button>
+        }
+      />
+    );
+  } else if (!status) {
     body = <p className="bb-note">{failed ? "The launchpad couldn't be reached. Try again in a moment." : "Checking the launchpad…"}</p>;
   } else if (status.launch) {
     body = <LaunchedCoinView coin={status.launch} preview={preview} />;
@@ -111,7 +130,19 @@ export function LaunchCoinPanel({ projectId, title, description, images, preview
   );
 }
 
-function LaunchUnavailable({ title, description, preview, message }: { title: string; description: string; preview: LaunchPreview; message: string }) {
+function LaunchUnavailable({
+  title,
+  description,
+  preview,
+  message,
+  action,
+}: {
+  title: string;
+  description: string;
+  preview: LaunchPreview;
+  message: string;
+  action?: ReactNode;
+}) {
   return (
     <div className="bb-launch">
       <div className="flex min-w-0 flex-col gap-3.5">
@@ -120,6 +151,7 @@ function LaunchUnavailable({ title, description, preview, message }: { title: st
           <span className="bb-sheet__h">Launch a coin for it</span>
         </div>
         <p className="m-0 text-[15px] leading-relaxed text-[#d7e2f3]">{message}</p>
+        {action}
         <p className="bb-launch__legal">
           You create the coin on pump.fun from your own wallet. Bluebuild never holds your keys, takes no fee, doesn&apos;t endorse any coin and
           can&apos;t undo transactions. Crypto is risky.

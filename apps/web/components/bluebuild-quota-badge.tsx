@@ -4,12 +4,14 @@ import React, { useCallback, useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { webConfig } from "../lib/config";
 import { useFormaAuth } from "../lib/forma-auth";
+import { guestToken } from "../lib/guest-session";
 import { MechanicalCounter } from "./craft/mechanical-counter";
 import { Stamp } from "./craft/stamp";
 
 type QuotaStatus = {
   gating: boolean;
   signed_in?: boolean;
+  guest?: boolean;
   token_live?: boolean;
   tier?: string;
   limit?: number;
@@ -56,12 +58,12 @@ function isWorkspaceRoute(pathname: string) {
 }
 
 function useQuotaStatus() {
-  const { isSignedIn, getToken } = useFormaAuth();
+  const { isSignedIn, isGuest, getToken } = useFormaAuth();
   const [status, setStatus] = useState<QuotaStatus | null>(null);
 
   const refresh = useCallback(async () => {
     try {
-      const token = isSignedIn ? await getToken() : null;
+      const token = isSignedIn ? await getToken() : isGuest ? guestToken() : null;
       const res = await fetch(`${apiUrl()}/bluebuild/status`, {
         cache: "no-store",
         headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -70,7 +72,7 @@ function useQuotaStatus() {
     } catch {
       // The ticket is informational; stay quiet if the API is unreachable.
     }
-  }, [getToken, isSignedIn]);
+  }, [getToken, isGuest, isSignedIn]);
 
   useEffect(() => {
     void refresh();
@@ -96,6 +98,30 @@ function QuotaTicket({ status, floating }: { status: QuotaStatus; floating: bool
   const { openSignIn } = useFormaAuth();
   const className = `craft-ticket ${floating ? "craft-ticket--floating" : ""}`;
 
+  if (status.guest && !status.error) {
+    const remaining = status.remaining ?? 0;
+    return (
+      <button
+        type="button"
+        onClick={() => openSignIn({ redirectUrl: typeof window !== "undefined" ? window.location.href : "/" })}
+        className={`${className} craft-ticket--action`}
+      >
+        <span className="craft-ticket__stub">Free</span>
+        <span className="craft-ticket__body">
+          {status.connection_limited || status.free_pool_empty ? (
+            <span className="text-[var(--craft-amber)]">Free designs used up today</span>
+          ) : (
+            <span className="flex items-baseline gap-1.5">
+              <MechanicalCounter value={remaining} className={remaining <= 0 ? "text-[var(--craft-amber)]" : ""} />
+              <span className="craft-ticket__fine">of {status.limit ?? 5} free designs left today</span>
+            </span>
+          )}
+          <span className="craft-ticket__fine">Connect a wallet to launch or get more</span>
+        </span>
+      </button>
+    );
+  }
+
   if (!status.signed_in) {
     return (
       <button
@@ -105,10 +131,10 @@ function QuotaTicket({ status, floating }: { status: QuotaStatus; floating: bool
       >
         <span className="craft-ticket__stub">Admit</span>
         <span className="craft-ticket__body">
-          <span>Connect a Solana wallet</span>
-          <span className="craft-ticket__fine">
-            for <span className="text-[var(--craft-amber)]">{status.free_per_day ?? 5} free designs</span> a day
+          <span>
+            <span className="text-[var(--craft-amber)]">{status.free_per_day ?? 5} free designs</span> a day
           </span>
+          <span className="craft-ticket__fine">No sign-in needed. Connect a wallet to launch or get more.</span>
         </span>
       </button>
     );

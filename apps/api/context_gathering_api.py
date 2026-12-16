@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from apps.api.auth import UserContext, require_user_context
+from apps.api.auth import UserContext, require_user_or_guest_context
 from apps.api.context_builds import ContextBuildDispatcher, context_build_dispatcher
 from apps.api.hosted_chat import require_hosted_chat_enabled
 from forma_core.agents.context_gathering import ContextGatheringAgent
@@ -191,7 +191,7 @@ def _workflow_error(exc: WorkflowStateError) -> HTTPException:
 
 
 def context_gathering_agent(
-    user: UserContext = Depends(require_user_context),
+    user: UserContext = Depends(require_user_or_guest_context),
 ) -> ContextGatheringAgent:
     if user.owner_user_id:
         settings = resolve_user_integration_settings(UserIntegrationStore.for_user(user.owner_user_id))
@@ -208,7 +208,7 @@ def context_gathering_agent(
 def gather_project_context_endpoint(
     project_id: UUID,
     request: ContextGatheringRequest,
-    user: UserContext = Depends(require_user_context),
+    user: UserContext = Depends(require_user_or_guest_context),
     build_dispatcher: ContextBuildDispatcher | None = Depends(context_build_dispatcher),
 ) -> ContextGatheringResponse:
     """Route one natural conversation turn and mutate context only when appropriate."""

@@ -19,7 +19,7 @@ from PIL import Image
 
 from apps.api import a2a, main
 from apps.api.a2a import A2AMessage
-from apps.api.auth import UserContext, require_user_context
+from apps.api.auth import UserContext, require_user_context, require_user_or_guest_context
 from apps.api.context_builds import ContextBuildDispatcher, context_build_dispatcher
 from apps.api.context_gathering_api import context_gathering_agent, router
 from apps.api.worker_plans_api import router as worker_plans_router
@@ -110,6 +110,7 @@ class ContextGatheringIntegrationTests(unittest.TestCase):
         app.include_router(router)
         app.include_router(worker_plans_router)
         app.dependency_overrides[require_user_context] = lambda: USER
+        app.dependency_overrides[require_user_or_guest_context] = lambda: USER
         app.dependency_overrides[context_gathering_agent] = lambda: ContextGatheringAgent()
         app.dependency_overrides[context_build_dispatcher] = lambda: None
         self.app = app

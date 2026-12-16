@@ -185,6 +185,7 @@ from apps.api.auth import (
     UserContext,
     require_a2a_admin_user_context,
     require_a2a_user_context,
+    require_a2a_user_or_guest_context,
     require_a2a_websocket_context,
     clerk_user_profile,
     deployed_auth_required,
@@ -194,11 +195,14 @@ from apps.api.auth import (
     require_mcp_user_context,
     require_destructive_user_context,
     require_user_context,
+    require_user_or_guest_context,
+    is_guest,
 )
 from apps.api.security import SecurityLimitsMiddleware, cors_origins, security_config
 from apps.api.bluebuild_launchpad import launched_coins_for_projects, router as launchpad_router
 from forma_core.safe_images import UnsafeImageError, sanitize_inline_image
 from apps.api.bluebuild_tiers import BluebuildQuotaMiddleware, router as bluebuild_router
+from apps.api.bluebuild_guests import router as bluebuild_guests_router
 from apps.api.project_deletion import (
     DELETION_POLICY_VERSION,
     PERMITTED_CONTRIBUTION_PURPOSES,
@@ -388,6 +392,7 @@ app.include_router(cli_credentials_router, dependencies=[Depends(require_client_
 app.include_router(version_router)
 app.include_router(opencode_router)
 app.include_router(bluebuild_router)
+app.include_router(bluebuild_guests_router)
 app.include_router(launchpad_router)
 
 
@@ -703,7 +708,7 @@ def runtime_config_endpoint(user: UserContext = Depends(optional_user_context)):
         ) from e
 
 @app.post("/generate", response_model=Dict[str, Any])
-async def generate_project_endpoint(request: GenerateProjectRequest, user: UserContext = Depends(require_user_context)):
+async def generate_project_endpoint(request: GenerateProjectRequest, user: UserContext = Depends(require_user_or_guest_context)):
     """
     Submits a natural language hardware idea and optional multimodal reference image.
     Runs the 7-agent compilation workflow, circuit safety auditor, and returns a verified Hardware Intermediate Representation, SVG schematic, and Mermaid diagram.
@@ -1678,7 +1683,7 @@ def get_a2a_job_metrics(
 
 
 @app.get("/a2a/jobs/{job_id}")
-def get_a2a_job(job_id: str, user: UserContext = Depends(require_a2a_user_context)):
+def get_a2a_job(job_id: str, user: UserContext = Depends(require_a2a_user_or_guest_context)):
     """Fetches persisted metadata for one A2A job."""
     job = JOB_STORE.get_job(job_id)
     if not job:
@@ -1688,7 +1693,7 @@ def get_a2a_job(job_id: str, user: UserContext = Depends(require_a2a_user_contex
 
 
 @app.post("/a2a/jobs/{job_id}/cancel")
-def cancel_a2a_job(job_id: str, user: UserContext = Depends(require_a2a_user_context)):
+def cancel_a2a_job(job_id: str, user: UserContext = Depends(require_a2a_user_or_guest_context)):
     """Stops a queued or running job owned by the current user."""
     job = JOB_STORE.get_job(job_id)
     if not job:
@@ -2616,7 +2621,7 @@ def list_community_projects_endpoint(
 
 @app.get("/my/projects")
 def list_my_projects_endpoint(
-    user: UserContext = Depends(require_user_context),
+    user: UserContext = Depends(require_user_or_guest_context),
     limit: Optional[int] = None,
     offset: int = 0,
     q: Optional[str] = None,
@@ -2862,10 +2867,12 @@ def get_project_endpoint(project_id: str, user: UserContext = Depends(optional_u
 def update_project_endpoint(
     project_id: str,
     request: ProjectUpdateRequest,
-    user: UserContext = Depends(require_user_context),
+    user: UserContext = Depends(require_user_or_guest_context),
 ):
     """Updates owner-managed project metadata, including public/private visibility."""
     require_hosted_chat_enabled()
+    if is_guest(user) and request.visibility is not None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sign in with your wallet to share designs.")
     project = _resolve_project_owner(project_id, user)
     owner_user_id = user.owner_user_id
     saved = update_project_identity(
@@ -2881,7 +2888,7 @@ def update_project_endpoint(
 
 
 @app.post("/projects/{project_id}/save")
-def save_project_endpoint(project_id: str, user: UserContext = Depends(require_user_context)):
+def save_project_endpoint(project_id: str, user: UserContext = Depends(require_user_or_guest_context)):
     """Save a readable project for the signed-in user."""
     project = _resolve_project_reader(project_id, user)
     owner_user_id = _require_authenticated_user(user)
@@ -2892,7 +2899,7 @@ def save_project_endpoint(project_id: str, user: UserContext = Depends(require_u
 
 
 @app.delete("/projects/{project_id}/save")
-def unsave_project_endpoint(project_id: str, user: UserContext = Depends(require_user_context)):
+def unsave_project_endpoint(project_id: str, user: UserContext = Depends(require_user_or_guest_context)):
     """Remove a previously saved project for the signed-in user."""
     project = _resolve_project_reader(project_id, user)
     owner_user_id = _require_authenticated_user(user)
@@ -2903,7 +2910,7 @@ def unsave_project_endpoint(project_id: str, user: UserContext = Depends(require
 
 
 @app.post("/projects/{project_id}/remix")
-def remix_project_endpoint(project_id: str, user: UserContext = Depends(require_user_context)):
+def remix_project_endpoint(project_id: str, user: UserContext = Depends(require_user_or_guest_context)):
     """Copy a readable project into a new owned project the signed-in user can edit."""
     require_hosted_chat_enabled()
     project = _resolve_project_reader(project_id, user)
@@ -3098,14 +3105,14 @@ def _chat_response(chat: Any) -> Dict[str, Any]:
 
 
 @app.get("/chats")
-def list_chats_endpoint(user: UserContext = Depends(require_user_context)):
+def list_chats_endpoint(user: UserContext = Depends(require_user_or_guest_context)):
     """Lists private chats for the signed-in user."""
     owner_user_id = _require_authenticated_user(user)
     return [_chat_response(chat) for chat in list_project_chats(owner_user_id)]
 
 
 @app.get("/chats/{chat_id}")
-def get_chat_endpoint(chat_id: str, user: UserContext = Depends(require_user_context)):
+def get_chat_endpoint(chat_id: str, user: UserContext = Depends(require_user_or_guest_context)):
     """Retrieves one private chat owned by the signed-in user."""
     owner_user_id = _require_authenticated_user(user)
     chat = get_project_chat(chat_id, owner_user_id)
@@ -3118,7 +3125,7 @@ def get_chat_endpoint(chat_id: str, user: UserContext = Depends(require_user_con
 def upsert_chat_endpoint(
     chat_id: str,
     request: ChatUpsertRequest,
-    user: UserContext = Depends(require_user_context),
+    user: UserContext = Depends(require_user_or_guest_context),
 ):
     """Creates or updates a private chat owned by the signed-in user."""
     require_hosted_chat_enabled(user)
@@ -3136,7 +3143,7 @@ def upsert_chat_endpoint(
 
 
 @app.delete("/chats/{chat_id}")
-def delete_chat_endpoint(chat_id: str, user: UserContext = Depends(require_user_context)):
+def delete_chat_endpoint(chat_id: str, user: UserContext = Depends(require_user_or_guest_context)):
     """Deletes a private chat owned by the signed-in user."""
     require_hosted_chat_enabled()
     owner_user_id = _require_authenticated_user(user)
@@ -3176,7 +3183,7 @@ class ProgressiveVisualDecisionRequest(BaseModel):
 def project_visual_decision_endpoint(
     project_id: str,
     request: ProgressiveVisualDecisionRequest,
-    user: UserContext = Depends(require_user_context),
+    user: UserContext = Depends(require_user_or_guest_context),
 ):
     """Approve/reject a Progressive visual and optionally continue into CAD."""
 
@@ -3307,7 +3314,7 @@ def project_visual_decision_endpoint(
 def iterate_project_endpoint(
     project_id: str,
     request: IterateProjectRequest,
-    user: UserContext = Depends(require_user_context),
+    user: UserContext = Depends(require_user_or_guest_context),
 ):
     """Applies an iteration instruction to an existing project through forma_core."""
     require_hosted_chat_enabled()

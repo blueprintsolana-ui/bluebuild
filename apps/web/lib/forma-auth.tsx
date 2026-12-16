@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useMemo } from "react";
 import { UserButton, useAuth, useClerk, useUser } from "@clerk/nextjs";
 import type { FormaAuthMode } from "./auth-mode";
+import { claimGuestDesigns, forgetGuestToken, storedGuestToken } from "./guest-session";
 
 type OpenSignInOptions = { redirectUrl?: string };
 
@@ -11,6 +12,8 @@ type FormaAuthValue = {
   authRequired: boolean;
   isLoaded: boolean;
   isSignedIn: boolean;
+  /** Signed out on the hosted site: designs are made as a guest until sign-in. */
+  isGuest: boolean;
   hasIdentity: boolean;
   identityKey: string;
   userImageUrl: string | null;
@@ -25,6 +28,7 @@ const localAuthValue: FormaAuthValue = {
   authRequired: false,
   isLoaded: true,
   isSignedIn: false,
+  isGuest: false,
   hasIdentity: true,
   identityKey: "local",
   userImageUrl: null,
@@ -38,6 +42,28 @@ function ClerkAuthBridge({ children }: { children: React.ReactNode }) {
   const { user } = useUser();
   const lastResolvedIdentityRef = React.useRef<string | null>(null);
   const identityBoundaryKeyRef = React.useRef("initial-session");
+  // After signing in, designs made as a guest in this browser move to the account
+  // before the app loads, so they show up under the account straight away.
+  const [guestClaimSettledFor, setGuestClaimSettledFor] = React.useState<string | null>(null);
+  const guestClaimPending = Boolean(isLoaded && isSignedIn && userId && guestClaimSettledFor !== userId && storedGuestToken());
+  React.useEffect(() => {
+    const token = storedGuestToken();
+    if (!guestClaimPending || !token || !userId) return;
+    let cancelled = false;
+    (async () => {
+      let finished = false;
+      try {
+        finished = await claimGuestDesigns(token, await getToken());
+      } catch {
+        finished = false;
+      }
+      if (finished) forgetGuestToken();
+      if (!cancelled) setGuestClaimSettledFor(userId);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [getToken, guestClaimPending, userId]);
   if (isLoaded) {
     const resolvedIdentity = userId || "signed-out";
     if (
@@ -54,8 +80,9 @@ function ClerkAuthBridge({ children }: { children: React.ReactNode }) {
     () => ({
       mode: "clerk",
       authRequired: true,
-      isLoaded,
+      isLoaded: isLoaded && !guestClaimPending,
       isSignedIn: Boolean(isSignedIn),
+      isGuest: isLoaded && !isSignedIn,
       hasIdentity: Boolean(isSignedIn),
       identityKey: userId || (isSignedIn ? "clerk-signed-in" : "clerk-signed-out"),
       userImageUrl: user?.imageUrl || null,
@@ -64,7 +91,7 @@ function ClerkAuthBridge({ children }: { children: React.ReactNode }) {
         void openSignIn(options);
       },
     }),
-    [getToken, isLoaded, isSignedIn, openSignIn, user?.imageUrl, userId]
+    [getToken, guestClaimPending, isLoaded, isSignedIn, openSignIn, user?.imageUrl, userId]
   );
   return (
     <FormaAuthContext.Provider value={value}>

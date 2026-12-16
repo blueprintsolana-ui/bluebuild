@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from fastapi.routing import APIRoute
 
 from apps.api import main
-from apps.api.auth import UserContext, require_user_context
+from apps.api.auth import UserContext, require_user_or_guest_context
 
 
 def _user_context(owner_user_id: str) -> UserContext:
@@ -47,7 +47,7 @@ def _project(project_id: str, *, owner_user_id: str = "owner-a", visibility: str
 
 
 class ProjectEngagementApiTests(unittest.TestCase):
-    def test_save_and_remix_routes_require_authenticated_user_context(self) -> None:
+    def test_save_and_remix_routes_require_a_user_or_guest_context(self) -> None:
         routes = [
             route
             for route in main.app.routes
@@ -56,7 +56,7 @@ class ProjectEngagementApiTests(unittest.TestCase):
         self.assertEqual(3, len(routes))
         for route in routes:
             dependency_calls = {dependency.call for dependency in route.dependant.dependencies}
-            self.assertIn(require_user_context, dependency_calls, route.path)
+            self.assertIn(require_user_or_guest_context, dependency_calls, route.path)
 
     def test_save_endpoint_persists_for_signed_in_reader(self) -> None:
         project = _project("public-project")

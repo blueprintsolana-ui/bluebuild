@@ -2,6 +2,8 @@
 
 How it works
 ------------
+* Anyone can make designs without signing in (as a guest). Guests always get
+  the free taster, even if gating is switched off, so the API bill stays capped.
 * People sign in with their Solana wallet through Clerk ("Sign in with Solana").
 * Each new design (POST /generate) or change (POST /projects/<id>/iterate)
   uses one design from today's allowance.
@@ -38,7 +40,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from apps.api.auth import UserContext, _clerk_secret_key, optional_user_context
+from apps.api.auth import UserContext, _clerk_secret_key, is_guest, optional_user_context
 from forma_core.config import config
 
 
@@ -488,6 +490,7 @@ class QuotaPlan:
     tier: str
     personal_limit: int
     is_free: bool
+    guest: bool = False
     subjects: List[str] = field(default_factory=list)
     limits: List[int] = field(default_factory=list)
 
@@ -501,7 +504,8 @@ def _client_ip_hash(request: Request) -> str:
 
 def plan_for(user: UserContext, request: Request) -> QuotaPlan:
     day = today()
-    wallet = wallet_for_user(user.owner_user_id)
+    guest = is_guest(user)
+    wallet = None if guest else wallet_for_user(user.owner_user_id)
     holding = holding_for(wallet, day) if wallet else 0.0
     tier, per_day = tier_for(holding)
     if per_day > 0:
@@ -512,7 +516,7 @@ def plan_for(user: UserContext, request: Request) -> QuotaPlan:
     identity = f"wallet:{wallet}" if wallet else f"user:{user.owner_user_id}"
     free = free_per_day()
     return QuotaPlan(
-        day=day, wallet=wallet, holding=holding, tier="free", personal_limit=free, is_free=True,
+        day=day, wallet=wallet, holding=holding, tier="free", personal_limit=free, is_free=True, guest=guest,
         subjects=["all", "free", identity, f"ip:{_client_ip_hash(request)}"],
         limits=[total_per_day(), free_pool_per_day(), free, free],
     )
@@ -524,6 +528,12 @@ def _limit_message(plan: QuotaPlan, blocked: str) -> str:
     if blocked == "free":
         return ("Today's free designs are all used up. $BLUEBUILD holders still have access. "
                 "Free designs reset at 00:00 UTC.")
+    if plan.guest and blocked.startswith("ip:"):
+        return (f"The {plan.personal_limit} free designs for this internet connection are used up today. "
+                "Sign in with a Solana wallet that holds $BLUEBUILD for more, or come back after 00:00 UTC.")
+    if plan.guest:
+        return (f"You've used your {plan.personal_limit} free designs for today. "
+                "Sign in with a Solana wallet that holds $BLUEBUILD for more, or come back after 00:00 UTC.")
     if blocked.startswith("ip:"):
         return (f"The {plan.personal_limit} free designs for this internet connection are used up today, even with a new "
                 "wallet. This stops new wallets being made just for free designs. Hold $BLUEBUILD for a bigger daily "
@@ -541,13 +551,13 @@ def _json_error(status_code: int, code: str, message: str) -> JSONResponse:
 
 class BluebuildQuotaMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: Any) -> Any:
-        if request.method != "POST" or not gating_enabled() or not GATED_PATH_RE.match(request.url.path):
+        if request.method != "POST" or not GATED_PATH_RE.match(request.url.path):
             return await call_next(request)
         try:
             user = await optional_user_context(request)
         except Exception:
             return await call_next(request)  # the endpoint reports the sign-in problem itself
-        if not user.is_authenticated or user.is_admin:
+        if not (gating_enabled() or is_guest(user)) or not user.is_authenticated or user.is_admin:
             return await call_next(request)
 
         db = store()
@@ -588,7 +598,8 @@ def _public_tiers() -> List[Dict[str, Any]]:
 
 @router.get("/bluebuild/status")
 async def bluebuild_status(request: Request, user: UserContext = Depends(optional_user_context)) -> Dict[str, Any]:
-    if not gating_enabled():
+    guest = is_guest(user)
+    if not gating_enabled() and not guest:
         return {"gating": False}
     base = {
         "gating": True,
@@ -618,7 +629,8 @@ async def bluebuild_status(request: Request, user: UserContext = Depends(optiona
     )
     return {
         **base,
-        "signed_in": True,
+        "signed_in": not guest,
+        "guest": guest,
         "wallet": plan.wallet,
         "holding": plan.holding,
         "tier": plan.tier,

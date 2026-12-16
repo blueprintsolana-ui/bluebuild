@@ -2,6 +2,7 @@ import base64
 from collections import defaultdict, deque
 import hashlib
 import json
+import re
 import secrets
 import threading
 import time
@@ -22,6 +23,12 @@ from forma_core.debug import new_error_correlation_id
 
 
 LOCAL_USER_ID = "local-dev-user"
+# Visitors who haven't signed in make designs under a random browser token
+# ("bbguest_..."). Only a hash of it is stored as the owner, so the token itself
+# never appears in project records.
+GUEST_PROVIDER = "guest"
+GUEST_OWNER_PREFIX = "guest_"
+_GUEST_TOKEN_RE = re.compile(r"^bbguest_[A-Za-z0-9_-]{32,64}$")
 FORMA_A2A_API_KEY = "FORMA_A2A_API_KEY"
 FORMA_MCP_API_KEY = "FORMA_MCP_API_KEY"
 MIN_SERVICE_KEY_LENGTH = 32
@@ -345,6 +352,27 @@ def _anonymous_clerk_context() -> UserContext:
     )
 
 
+def guest_owner_id(token: Optional[str]) -> Optional[str]:
+    """The owner id for a guest browser token, or None when it isn't one."""
+    if not token or not _GUEST_TOKEN_RE.match(token):
+        return None
+    return GUEST_OWNER_PREFIX + hashlib.sha256(token.encode("utf-8")).hexdigest()[:32]
+
+
+def is_guest(user: Optional[UserContext]) -> bool:
+    return bool(user and user.provider == GUEST_PROVIDER)
+
+
+def _guest_context(owner_user_id: str) -> UserContext:
+    return UserContext(
+        provider=GUEST_PROVIDER,
+        subject=owner_user_id,
+        owner_user_id=owner_user_id,
+        is_authenticated=True,
+        is_admin=False,
+    )
+
+
 def _authenticated_clerk_context(auth_claims: Dict[str, Any]) -> UserContext:
     subject = clerk_user_id(auth_claims)
     return UserContext(
@@ -383,11 +411,24 @@ async def optional_user_context(request: Request) -> UserContext:
         return _local_user_context()
     if not token:
         return _anonymous_clerk_context()
+    guest_owner = guest_owner_id(token)
+    if guest_owner:
+        return _guest_context(guest_owner)
     return _authenticated_clerk_context(verify_clerk_bearer_token(token))
 
 
 async def require_user_context(request: Request) -> UserContext:
-    """Resolve a request identity and reject anonymous Clerk requests."""
+    """Resolve a signed-in account; anonymous visitors and guests are rejected."""
+    context = await optional_user_context(request)
+    if is_guest(context):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sign in with your wallet to do this.")
+    if context.is_authenticated:
+        return context
+    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sign in to use Forma generation.")
+
+
+async def require_user_or_guest_context(request: Request) -> UserContext:
+    """Like require_user_context, but also lets guests make and view their own designs."""
     context = await optional_user_context(request)
     if context.is_authenticated:
         return context
@@ -496,6 +537,20 @@ async def require_a2a_user_context(request: Request) -> UserContext:
     return await require_user_context(request)
 
 
+async def require_a2a_user_or_guest_context(request: Request) -> UserContext:
+    """A2A transport policy that also lets guests follow their own design jobs."""
+    service_context = _service_context_for_token(_request_bearer_token(request), a2a=True)
+    if service_context is not None:
+        return service_context
+
+    if not _clerk_auth_mode_enabled() and not a2a_local_development_allowed():
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication is required for A2A transports.",
+        )
+    return await require_user_or_guest_context(request)
+
+
 async def require_a2a_websocket_context(websocket: Any) -> UserContext:
     """Resolve an authenticated identity from a WebSocket handshake."""
     service_context = _service_context_for_token(_request_bearer_token(websocket), a2a=True)
@@ -508,7 +563,7 @@ async def require_a2a_websocket_context(websocket: Any) -> UserContext:
             detail="Authentication is required for A2A transports.",
         )
     context = await optional_user_context(websocket)
-    if context.is_authenticated:
+    if context.is_authenticated and not is_guest(context):
         return context
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
