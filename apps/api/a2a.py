@@ -20,6 +20,7 @@ from apps.api.auth import (
     mcp_context_is_authorized,
     resolve_a2a_service_context,
 )
+from forma_core.agents.failure_messages import known_image_failure_message
 from forma_core.agents.workflows import (
     generate_project_with_workflow,
     get_workflow_debug_config,
@@ -617,6 +618,8 @@ def _attach_product_image(prompt_text: str, ir: Any, generate_image: bool = Fals
             correlation_id=correlation_id,
             public=True,
         )
+        # Only fixed wording is saved; the provider's own text stays in the server log.
+        failure_reason = known_image_failure_message(str(exc))
         error_message = error_detail["message"]
         ir.assembly_metadata = {
             **(ir.assembly_metadata or {}),
@@ -626,6 +629,7 @@ def _attach_product_image(prompt_text: str, ir: Any, generate_image: bool = Fals
             "image_output_error_code": error_detail["code"],
             "image_output_error_correlation_id": correlation_id,
             "image_output_error_type": "provider",
+            "image_output_failure_reason": failure_reason,
             "image_output_debug": image_config,
             "product_image_error": error_message,
         }
@@ -698,6 +702,7 @@ def _attach_product_image(prompt_text: str, ir: Any, generate_image: bool = Fals
         "image_output_failed": False,
         "image_output_error": None,
         "image_output_error_type": None,
+        "image_output_failure_reason": None,
         "image_output_generated_count": len(generated_images),
         "product_image_error": None,
         "product_visual_sequence_count": len(generated_images),

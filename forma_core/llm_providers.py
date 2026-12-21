@@ -43,9 +43,10 @@ DEFAULT_ANTHROPIC_VERSION = "2023-06-01"
 DEFAULT_ANTHROPIC_EFFORT = "medium"
 ANTHROPIC_EFFORT_LEVELS = {"low", "medium", "high", "xhigh", "max"}
 # Simpler pipeline steps run on a faster, cheaper model; planning, research,
-# part selection and wiring keep the main model. "off" uses the main model everywhere.
+# part selection, wiring and the 3D product model (which decides what the product
+# looks like) keep the main model. "off" uses the main model everywhere.
 DEFAULT_ANTHROPIC_FAST_MODEL = "claude-sonnet-5-5"
-FAST_MODEL_STEP_IDS = frozenset({"mechanical_fabrication", "assembly", "product_model", "completeness_audit"})
+FAST_MODEL_STEP_IDS = frozenset({"mechanical_fabrication", "assembly", "completeness_audit"})
 DEFAULT_OPENAI_MODEL = "gpt-5.6-sol"
 DEFAULT_TIMEOUT_SECONDS = 90.0
 DEFAULT_OPENAI_TIMEOUT_SECONDS = 300.0

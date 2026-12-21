@@ -28,6 +28,37 @@ _KNOWN_CAUSES = (
     ),
 )
 
+_KNOWN_IMAGE_CAUSES = (
+    (
+        ("insufficient_quota", "exceeded your current quota", "billing", "credit balance"),
+        "The image service is out of credit, so no picture could be made.",
+    ),
+    (
+        ("must be verified", "verify organization"),
+        "The image service account needs to be verified before it can make pictures.",
+    ),
+    (
+        ("http 401", "invalid_api_key", "incorrect api key", "invalid api key"),
+        "The image service key isn't working, so no picture could be made.",
+    ),
+    (
+        ("moderation_blocked", "safety system", "content_policy"),
+        "The image service's safety filter declined to draw this design.",
+    ),
+    (
+        ("model_not_found", "http 403", "http 404", "does not have access"),
+        "The image service account can't use the chosen picture model.",
+    ),
+    (
+        ("rate limit", "rate_limit", "http 429"),
+        "The image service was busy, so no picture could be made.",
+    ),
+    (
+        ("timed out", "timeout"),
+        "The image service took too long to answer, so no picture could be made.",
+    ),
+)
+
 _STAGE_NAMES = {
     "web_architect": "planning",
     "external_research": "research",
@@ -49,6 +80,15 @@ def known_provider_failure_message(text: str) -> Optional[str]:
     """A plain explanation when an AI provider error has a known cause, else None."""
     detail = (text or "").lower()
     for needles, explanation in _KNOWN_CAUSES:
+        if any(needle in detail for needle in needles):
+            return explanation
+    return None
+
+
+def known_image_failure_message(text: str) -> Optional[str]:
+    """A plain explanation for a failed product picture, else None."""
+    detail = (text or "").lower()
+    for needles, explanation in _KNOWN_IMAGE_CAUSES:
         if any(needle in detail for needle in needles):
             return explanation
     return None

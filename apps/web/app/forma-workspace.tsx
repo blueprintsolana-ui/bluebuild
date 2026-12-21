@@ -36,6 +36,7 @@ import ChatAccessStatus, { type ChatAccessLoadState } from "./forma-workspace/ch
 import { calculateProjectCostMetrics, resolveProjectComponentInstances } from "../lib/project-cost-metrics";
 import { useFormaAuth } from "../lib/forma-auth";
 import { guestToken } from "../lib/guest-session";
+import { rememberRuntimeConfig, rememberedRuntimeConfig } from "../lib/remembered-runtime-config";
 import { GalleryImageRequests, GalleryPageCache, galleryPageKey } from "../lib/gallery-loading";
 import {
   isAuthOrSecurityHttpStatus,
@@ -2979,10 +2980,78 @@ export function FormaWorkspace({
     }
   };
 
+  /** keepChoices: a background refresh must not undo a model or option picked meanwhile. */
+  const applyRuntimeConfig = (config: RuntimeConfigContract, keepChoices: boolean) => {
+    if (typeof config.deployment?.hosted_chat_enabled === "boolean") {
+      setHostedChatEnabled(config.deployment.hosted_chat_enabled);
+    }
+    setAuthoringMode(authoringModeEnabled(config));
+    setOpenCodeConnectorId(
+      typeof config.deployment?.opencode_connector_id === "string" && config.deployment.opencode_connector_id.trim()
+        ? config.deployment.opencode_connector_id.trim()
+        : null,
+    );
+    setFormaDevMode(config.forma_dev_mode === true);
+    const activeLlms = usableRuntimeLlmOptions(config);
+    const selectedLlm = config.generation.selected_llm;
+    const selectedLlmKey = selectedLlm ? generationLlmKey(selectedLlm) : "";
+    setGenerationLlms(activeLlms);
+    setGenerationLlmKeyValue((current) =>
+      keepChoices && activeLlms.some((option) => generationLlmKey(option) === current)
+        ? current
+        : activeLlms.some((option) => generationLlmKey(option) === selectedLlmKey)
+        ? selectedLlmKey
+        : activeLlms[0]
+          ? generationLlmKey(activeLlms[0])
+          : "",
+    );
+    setProviderSetup({
+      llmRequired: config.provider_setup.llm_required,
+      imageRequired: config.provider_setup.image_required,
+    });
+
+    if (config.video?.generation) {
+      setVideoGenerationConfig({
+        configured: Boolean(config.video.generation.configured),
+        reason: typeof config.video.generation.reason === "string" ? config.video.generation.reason : null,
+      });
+    }
+    if (config.video?.self_correction) {
+      setVideoSelfCorrectionConfig({
+        configured: Boolean(config.video.self_correction.configured),
+        reason: typeof config.video.self_correction.reason === "string" ? config.video.self_correction.reason : null,
+      });
+    }
+    setImageGenerationConfig({
+      configured: config.images.configured,
+      requestCapable: config.images.request_capable,
+      provider: config.images.provider,
+      reason: config.images.reason,
+    });
+    if (!keepChoices) setGenerateProductImage(config.images.generate_by_default);
+
+    const workflows = Array.isArray(config.workflow.options) ? config.workflow.options : [];
+    if (workflows.length > 0) {
+      setGenerationWorkflows(workflows);
+      setGenerationWorkflow((current) =>
+        keepChoices && workflows.some((workflow) => workflow.id === current)
+          ? current
+          : workflows.some((workflow) => workflow.id === config.workflow.default_id)
+          ? config.workflow.default_id
+          : workflows[0].id,
+      );
+    }
+    setRuntimeConfigState({ identityKey: authIdentityKey, status: "ready" });
+    setGenerationLlmsLoaded(true);
+    setImageGenerationConfigLoaded(true);
+  };
+
   const fetchRuntimeConfig = async () => {
     const requestId = ++generationLlmRequestIdRef.current;
     const requestIsCurrent = () => generationLlmRequestIdRef.current === requestId;
-    setRuntimeConfigState({ identityKey: authIdentityKey, status: "loading" });
+    const remembered = rememberedRuntimeConfig(authIdentityKey);
+    if (remembered) applyRuntimeConfig(remembered, false);
+    else setRuntimeConfigState({ identityKey: authIdentityKey, status: "loading" });
     let timeout = 0;
     try {
       // A cold API instance or a just-issued session token can fail the first request; retry quietly
@@ -3019,66 +3088,12 @@ export function FormaWorkspace({
 
       const config = (await res.json()) as RuntimeConfigContract;
       if (!requestIsCurrent()) return;
-      if (typeof config.deployment?.hosted_chat_enabled === "boolean") {
-        setHostedChatEnabled(config.deployment.hosted_chat_enabled);
-      }
-      setAuthoringMode(authoringModeEnabled(config));
-      setOpenCodeConnectorId(
-        typeof config.deployment?.opencode_connector_id === "string" && config.deployment.opencode_connector_id.trim()
-          ? config.deployment.opencode_connector_id.trim()
-          : null,
-      );
-      setFormaDevMode(config.forma_dev_mode === true);
-      const activeLlms = usableRuntimeLlmOptions(config);
-      const selectedLlm = config.generation.selected_llm;
-      const selectedLlmKey = selectedLlm ? generationLlmKey(selectedLlm) : "";
-      setGenerationLlms(activeLlms);
-      setGenerationLlmKeyValue(
-        activeLlms.some((option) => generationLlmKey(option) === selectedLlmKey)
-          ? selectedLlmKey
-          : activeLlms[0]
-            ? generationLlmKey(activeLlms[0])
-            : "",
-      );
-      setProviderSetup({
-        llmRequired: config.provider_setup.llm_required,
-        imageRequired: config.provider_setup.image_required,
-      });
-
-      if (config.video?.generation) {
-        setVideoGenerationConfig({
-          configured: Boolean(config.video.generation.configured),
-          reason: typeof config.video.generation.reason === "string" ? config.video.generation.reason : null,
-        });
-      }
-      if (config.video?.self_correction) {
-        setVideoSelfCorrectionConfig({
-          configured: Boolean(config.video.self_correction.configured),
-          reason: typeof config.video.self_correction.reason === "string" ? config.video.self_correction.reason : null,
-        });
-      }
-      setImageGenerationConfig({
-        configured: config.images.configured,
-        requestCapable: config.images.request_capable,
-        provider: config.images.provider,
-        reason: config.images.reason,
-      });
-      setGenerateProductImage(config.images.generate_by_default);
-
-      const workflows = Array.isArray(config.workflow.options) ? config.workflow.options : [];
-      if (workflows.length > 0) {
-        setGenerationWorkflows(workflows);
-        setGenerationWorkflow(
-          workflows.some((workflow) => workflow.id === config.workflow.default_id)
-            ? config.workflow.default_id
-            : workflows[0].id,
-        );
-      }
-      setRuntimeConfigState({ identityKey: authIdentityKey, status: "ready" });
+      applyRuntimeConfig(config, Boolean(remembered));
+      rememberRuntimeConfig(authIdentityKey, config);
     } catch (e) {
       if (requestIsCurrent()) {
         console.error("Error fetching runtime config", e);
-        setRuntimeConfigState({ identityKey: authIdentityKey, status: "error" });
+        if (!remembered) setRuntimeConfigState({ identityKey: authIdentityKey, status: "error" });
       }
     } finally {
       window.clearTimeout(timeout);

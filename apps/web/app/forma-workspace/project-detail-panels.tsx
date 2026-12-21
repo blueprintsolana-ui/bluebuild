@@ -165,7 +165,10 @@ export function OverviewPanel({
                       </span>
                     </button>
                   ) : (
-                    <ImageUnavailableState failed={metadata.image_output_failed === true || metadata.image_output_status === "failed"} />
+                    <ImageUnavailableState
+                      failed={metadata.image_output_failed === true || metadata.image_output_status === "failed"}
+                      reason={typeof metadata.image_output_failure_reason === "string" ? metadata.image_output_failure_reason : undefined}
+                    />
                   )}
                   {activeImage && <span className="bb-render__chip is-top">{activeImage.label}</span>}
                 </div>
@@ -934,7 +937,7 @@ export function PartsSidebar({ components, issues, isValid }: { components: any[
   );
 }
 
-export function ImageUnavailableState({ failed = false }: { failed?: boolean }) {
+export function ImageUnavailableState({ failed = false, reason }: { failed?: boolean; reason?: string }) {
   return (
     <div className="bb-hatch flex h-full min-h-[220px] flex-col items-center justify-center px-8 text-center">
       <div className="flex h-12 w-12 items-center justify-center rounded-md border border-[rgb(20_54_110/0.3)] text-[#4a6fa8]">
@@ -945,7 +948,7 @@ export function ImageUnavailableState({ failed = false }: { failed?: boolean }) 
       </div>
       <p className="mt-2 max-w-md text-xs leading-5 text-[#4a6fa8]">
         {failed
-          ? "Image generation failed for this revision. The project data and build artifacts are still available."
+          ? `${reason || "Image generation failed for this revision."} The project data and build artifacts are still available.`
           : "No generated product image is available for this revision."}
       </p>
     </div>

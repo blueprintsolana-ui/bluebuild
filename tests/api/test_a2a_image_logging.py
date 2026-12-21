@@ -102,6 +102,22 @@ class A2AImageLoggingTests(unittest.TestCase):
         self.assertIn("Image generation operation failed", output)
         self.assertIn("RuntimeError: provider exploded", output)
 
+    def test_known_failure_reason_is_saved_without_provider_text(self) -> None:
+        ir = SimpleNamespace(assembly_metadata={"project_id": "project_123"})
+
+        class FakeProvider:
+            def get_debug_config(self):
+                return {"provider": "openai", "model_name": "gpt-image-2", "enabled": True, "configured": True}
+
+            def generate_project_image_sequence(self, prompt_text, ir):
+                raise RuntimeError("HTTP 429: insufficient_quota for org-private123")
+
+        with patch.object(a2a, "build_image_provider", return_value=FakeProvider()), self.assertLogs("apps.api.a2a"):
+            a2a._attach_product_image("test prompt", ir, generate_image=True)
+
+        self.assertIn("out of credit", ir.assembly_metadata["image_output_failure_reason"])
+        self.assertNotIn("org-private123", str(ir.assembly_metadata))
+
     def test_unconfigured_image_provider_records_debug_details(self) -> None:
         ir = SimpleNamespace(assembly_metadata={"project_id": "project_123"})
 

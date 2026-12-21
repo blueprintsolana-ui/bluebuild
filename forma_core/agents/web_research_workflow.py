@@ -89,6 +89,46 @@ logger = logging.getLogger(__name__)
 WIRING_REPAIR_MAX_ROUNDS = 2
 
 
+def _drop_unlisted_placements(mechanical: MechanicalNotes, components: List[ComponentInstance]) -> MechanicalNotes:
+    """Remove placements for parts that are not in the parts list, keeping their description as a note.
+
+    The project record rejects such placements, so a single extra one (often the enclosure body)
+    used to discard the whole mechanical step and block assembly, CAD and the final audit.
+    """
+    known = {component.ref_des for component in components}
+    by_casefold = {ref.casefold(): ref for ref in known}
+    kept = []
+    notes = []
+    dropped = set()
+    for placement in mechanical.component_placements:
+        ref_des = placement.ref_des if placement.ref_des in known else by_casefold.get(placement.ref_des.strip().casefold())
+        if ref_des:
+            kept.append(placement.model_copy(update={"ref_des": ref_des}))
+            continue
+        dropped.add(placement.ref_des)
+        size = placement.size
+        notes.append(
+            f"{placement.label or placement.ref_des}: about {size.x_mm:g} x {size.y_mm:g} x {size.z_mm:g} mm."
+        )
+    if not dropped:
+        return mechanical.model_copy(update={"component_placements": kept})
+    logger.warning("Dropped mechanical placements for parts outside the parts list: %s", sorted(dropped))
+    return mechanical.model_copy(
+        update={
+            "component_placements": kept,
+            "fabrication_details": [*mechanical.fabrication_details, *notes],
+            "spatial_relationships": [
+                item for item in mechanical.spatial_relationships
+                if item.source_ref_des not in dropped and item.target_ref_des not in dropped
+            ],
+            "motion_intents": [
+                item for item in mechanical.motion_intents
+                if item.target_ref not in dropped and item.parent_ref not in dropped
+            ],
+        }
+    )
+
+
 def _critical_count(issues: List[ValidationIssue]) -> int:
     return sum(1 for issue in issues if issue.severity.upper() == "CRITICAL")
 
@@ -584,7 +624,7 @@ class WebResearchHardwarePipeline:
         assembly = assembly_wrapper.steps if assembly_wrapper is not None else []
         stage_run.run(
             "product_model",
-            lambda: self._generate_product_model(plan, components, mechanical),
+            lambda: self._generate_product_model(plan, components, mechanical, research_prompt),
             schema=ProductModel,
         )
         validation_issues = validation.issues if validation is not None else []
@@ -849,6 +889,9 @@ class WebResearchHardwarePipeline:
         {research_context}
 
         Return WebProjectPlan. Prefer concrete component roles that are supported by the research context.
+        Design the object the person asked for, as a complete product. If they ask for a whiteboard, bag or lamp that
+        does something, the product is that whiteboard, bag or lamp with the electronics built in, not a clip-on,
+        add-on or retrofit kit, unless they ask for one. State its everyday form and realistic size in the description.
         Build system_architecture as a purpose-driven hierarchy with a product root and applicable electrical,
         mechanical, and firmware branches. Include nested systems such as electrical.power and
         mechanical.enclosure. Keep this tree free of exact parts, nets, and pins; specialists add those later.
@@ -1102,9 +1145,13 @@ class WebResearchHardwarePipeline:
         Populate physical_form with the requested overall shape, silhouette, and form factor. Treat explicit human shape context as authoritative and do not default to a rectangular project box. If the project is exposed, structural, or open-frame, do not invent a closed case.
         For a requested two-gear motion example, use mechanism_benchmark with kind spur_gear_pair. Set driver_teeth and driven_teeth (defaults 20/40), module_mm (default 2), face_width_mm (default 8), and cycle_seconds (default 6) to match the request. OpenCAD generates separate gear bodies and coupled motion; do not substitute boxes or independent motion_intents.
         Use CAD/enclosure URLs only when present in research or well-known source data. If no source exists, keep cad_sources empty.
+        component_placements may only use these reference designators: {", ".join(component.ref_des for component in components)}.
+        Describe enclosure bodies, lids, brackets and anything else outside that list in fabrication_details with their
+        sizes in millimeters, never as a placement.
         Return MechanicalNotes.
         """
-        return self._call_llm_structured(prompt, MechanicalNotes, pipeline_step_id="mechanical_fabrication")
+        mechanical = self._call_llm_structured(prompt, MechanicalNotes, pipeline_step_id="mechanical_fabrication")
+        return _drop_unlisted_placements(mechanical, components)
 
     def _generate_assembly(
         self,
@@ -1144,11 +1191,12 @@ class WebResearchHardwarePipeline:
         plan: WebProjectPlan,
         components: List[ComponentInstance],
         mechanical: Optional[MechanicalNotes],
+        user_prompt: str = "",
     ) -> ProductModel:
         """Best-effort visual model; the overview falls back to mechanical placements without it."""
         try:
             return self._call_llm_structured(
-                product_model_prompt(plan.overview, components, mechanical),
+                product_model_prompt(plan.overview, components, mechanical, user_prompt),
                 ProductModel,
                 pipeline_step_id="product_model",
             )

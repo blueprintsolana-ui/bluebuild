@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from forma_core import debug
-from forma_core.agents.failure_messages import generation_failure_message
+from forma_core.agents.failure_messages import generation_failure_message, known_image_failure_message
 
 
 def _response(message: str, stage_id: str = "web_architect") -> dict:
@@ -46,6 +46,24 @@ class GenerationFailureMessageTests(unittest.TestCase):
             "This design couldn't be made because a required step failed. Please try again.",
             generation_failure_message({}),
         )
+
+
+class ImageFailureMessageTests(unittest.TestCase):
+    def test_known_image_problems_are_explained_plainly(self) -> None:
+        cases = {
+            'HTTP 429: {"error": {"code": "insufficient_quota"}}': "out of credit",
+            'HTTP 400: {"error": {"code": "billing_hard_limit_reached"}}': "out of credit",
+            'HTTP 401: {"error": {"code": "invalid_api_key"}}': "key isn't working",
+            "HTTP 403: Your organization must be verified to use the model": "needs to be verified",
+            'HTTP 400: {"error": {"code": "moderation_blocked"}}': "safety filter",
+            "openai image request failed: timed out": "too long",
+        }
+        for provider_error, expected in cases.items():
+            with self.subTest(provider_error=provider_error):
+                self.assertIn(expected, known_image_failure_message(provider_error) or "")
+
+    def test_unknown_image_problems_have_no_explanation(self) -> None:
+        self.assertIsNone(known_image_failure_message("provider exploded"))
 
 
 class RuntimeErrorMessageTests(unittest.TestCase):

@@ -263,6 +263,48 @@ class WebResearchPartialGenerationTests(unittest.TestCase):
             model_validation=self.model_validation(),
         )
 
+    def test_placements_outside_the_parts_list_do_not_sink_the_mechanical_step(self) -> None:
+        pipeline, _saved = self.pipeline()
+        del pipeline._generate_mechanical
+        prompts: dict[str, str] = {}
+
+        def placement(ref_des: str) -> dict:
+            return {
+                "ref_des": ref_des,
+                "label": f"{ref_des} part",
+                "position": {"x_mm": 0, "y_mm": 0, "z_mm": 0},
+                "size": {"x_mm": 90, "y_mm": 60, "z_mm": 30},
+            }
+
+        def answer(prompt, schema, **kwargs):
+            prompts[kwargs["pipeline_step_id"]] = prompt
+            if schema is ProductModel:
+                return ProductModel()
+            return MechanicalNotes(
+                enclosure_type="3D Printed",
+                mounting_guidance="Screw the boards down",
+                manufacturability_rating="Easy",
+                component_placements=[placement("u1"), placement("ENC_BODY")],
+                spatial_relationships=[
+                    {"source_ref_des": "U1", "target_ref_des": "ENC_BODY", "relation": "mounted-on"},
+                ],
+            )
+
+        pipeline._call_llm_structured = answer
+
+        ir = self.generate_with_working_wiring(pipeline)
+
+        records = ir.assembly_metadata["generation_run"]["records"]
+        self.assertEqual("succeeded", records["mechanical_fabrication"]["status"])
+        self.assertEqual("succeeded", records["assembly"]["status"])
+        refs = {item.ref_des for item in ir.mechanical.component_placements}
+        self.assertIn("U1", refs)
+        self.assertNotIn("ENC_BODY", refs)
+        self.assertIn("ENC_BODY part: about 90 x 60 x 30 mm.", ir.mechanical.fabrication_details)
+        self.assertNotIn("ENC_BODY", {item.target_ref_des for item in ir.mechanical.spatial_relationships})
+        self.assertIn("Build a four wheel robot", prompts["product_model"])
+        self.assertIn("ENC_BODY part", prompts["product_model"])
+
     def test_product_model_is_saved_for_the_overview_viewer(self) -> None:
         pipeline, _saved = self.pipeline()
         pipeline._call_llm_structured = lambda prompt, schema, **kwargs: ProductModel(parts=[

@@ -61,16 +61,20 @@ def product_model_prompt(
     overview: ProjectOverview,
     components: Iterable[ComponentInstance],
     mechanical: Optional[MechanicalNotes],
+    user_prompt: str = "",
 ) -> str:
     mechanical_context: dict[str, Any] = {}
     if mechanical is not None:
         mechanical_context = mechanical.model_dump(
             mode="json",
-            include={"physical_form", "enclosure_type", "render_dimensions", "component_placements"},
+            include={"physical_form", "enclosure_type", "render_dimensions", "component_placements", "fabrication_details"},
         )
     return f"""
     You are a Product Visualization Agent. Describe the finished, assembled product as 6 to 20 simple solid
     shapes so the web app can draw a recognizable 3D model of it. This is a visual model, not manufacturing CAD.
+
+    What the person asked for:
+    {user_prompt or overview.title}
 
     Project:
     {overview.model_dump_json()}
@@ -82,6 +86,15 @@ def product_model_prompt(
     {json.dumps(mechanical_context, indent=2)}
 
     Rules:
+    - Someone who sees only this model must recognize what the person asked for. Start with the largest, most
+      recognizable part (for a whiteboard: the wide white panel standing upright in its frame) and spend most of the
+      outer parts on the features that make the product look like itself.
+    - If the product attaches to or works with a larger everyday object, include that object as a simple casing part at
+      its real size, with the product attached where it is used.
+    - Every part must touch another part or rest on the ground. Nothing floats. A separate item such as a pen or
+      remote rests on the product or lies on the ground beside it.
+    - Rotation happens around the part's own center. A cylinder, tube, cone or capsule stands upright along Z until
+      rotated; when lying down, its center Z is half its diameter above the surface it rests on.
     - Model the outer product first with realistic proportions and real-world sizes (for example a 1 L bottle is
       roughly 75 mm wide and 270 mm tall). Mark every outer shell part with is_casing true.
     - Then place the important internal electronics (controller board, battery, sensors, actuators) inside the
