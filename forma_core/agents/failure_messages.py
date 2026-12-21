@@ -45,15 +45,24 @@ def _failed_stages(response: Mapping[str, Any]) -> Iterable[Dict[str, Any]]:
     return [item for item in failures if isinstance(item, dict) and item.get("status") == "failed"]
 
 
+def known_provider_failure_message(text: str) -> Optional[str]:
+    """A plain explanation when an AI provider error has a known cause, else None."""
+    detail = (text or "").lower()
+    for needles, explanation in _KNOWN_CAUSES:
+        if any(needle in detail for needle in needles):
+            return explanation
+    return None
+
+
 def generation_failure_message(response: Mapping[str, Any]) -> str:
     """Explain why a generation stopped, without exposing provider error text."""
     failed = list(_failed_stages(response))
     first: Optional[Dict[str, Any]] = failed[0] if failed else None
     error = first.get("error") if first else None
-    detail = str((error or {}).get("message") or "").lower() if isinstance(error, dict) else ""
-    for needles, explanation in _KNOWN_CAUSES:
-        if any(needle in detail for needle in needles):
-            return explanation
+    detail = str((error or {}).get("message") or "") if isinstance(error, dict) else ""
+    known = known_provider_failure_message(detail)
+    if known:
+        return known
     stage_name = _STAGE_NAMES.get(str((first or {}).get("stage_id") or ""), "")
     step = f"the {stage_name} step" if stage_name else "a required step"
     return f"This design couldn't be made because {step} failed. Please try again."

@@ -253,7 +253,9 @@ class WebResearchHardwarePipeline:
                         "provider_request_started",
                         details=provider_event_details,
                     )
-                result = self.llm_provider.generate_structured(prompt, schema_class, image_bytes, image_mime_type)
+                result = self.llm_provider.generate_structured_for_step(
+                    prompt, schema_class, image_bytes, image_mime_type, step_id=pipeline_step_id
+                )
                 self.model_name = self.llm_provider.model_name
                 update_observation(
                     observation,

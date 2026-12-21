@@ -221,6 +221,14 @@ def runtime_safe_error_message(
     if forma_dev_mode_enabled():
         return message
 
+    # Provider failures (bad key, no credit, overloaded) get a plain explanation
+    # instead of the raw provider response.
+    from forma_core.agents.failure_messages import known_provider_failure_message
+
+    known = known_provider_failure_message(message)
+    if known:
+        return known
+
     message = RUNTIME_CONTEXT_PATTERN.sub(":", message)
     replacements = (
         (model, "configured model"),

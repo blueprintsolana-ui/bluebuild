@@ -32,6 +32,10 @@ LLM_ENV_KEYS = {
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_BASE_URL",
     "ANTHROPIC_JSON_SCHEMA_OUTPUT",
+    "ANTHROPIC_EFFORT",
+    "ANTHROPIC_FAST_MODEL",
+    "CLAUDE_FAST_MODEL",
+    "CLAUDE_EFFORT",
     "ANTHROPIC_MAX_TOKENS",
     "ANTHROPIC_MODEL",
     "ANTHROPIC_TEMPERATURE",
@@ -1021,6 +1025,76 @@ class LLMRuntimeTests(unittest.TestCase):
 
         schema = payloads[0]["output_config"]["format"]["schema"]
         self.assertEqual(False, schema["additionalProperties"])
+        self.assertEqual("medium", payloads[0]["output_config"]["effort"])
+
+    def test_anthropic_effort_can_be_changed_or_switched_off(self) -> None:
+        for setting, expected in (("low", "low"), ("off", None)):
+            with isolated_llm_env(
+                LLM_PROVIDER="anthropic",
+                ANTHROPIC_API_KEY="anthropic-test-key",
+                ANTHROPIC_MODEL="claude-test",
+                ANTHROPIC_VALIDATE_MODELS="false",
+                ANTHROPIC_EFFORT=setting,
+            ):
+                runtime = resolve_llm_runtime_config("anthropic", "claude-test")
+                provider = build_llm_provider(runtime_config=runtime)
+            self.assertEqual(expected, provider.effort, setting)
+
+    def _anthropic_provider(self, **env: str):
+        with isolated_llm_env(
+            LLM_PROVIDER="anthropic",
+            ANTHROPIC_API_KEY="anthropic-test-key",
+            ANTHROPIC_MODEL="claude-test",
+            ANTHROPIC_VALIDATE_MODELS="false",
+            **env,
+        ):
+            runtime = resolve_llm_runtime_config("anthropic", "claude-test")
+            return build_llm_provider(runtime_config=runtime)
+
+    @staticmethod
+    def _overview_reply() -> dict:
+        overview = {"title": "Test Project", "description": "A test project.", "difficulty": "Beginner", "estimated_cost": 1.0, "category": "IoT"}
+        return {"content": [{"type": "text", "text": json.dumps(overview)}], "stop_reason": "end_turn"}
+
+    def test_anthropic_simple_steps_use_the_fast_model(self) -> None:
+        provider = self._anthropic_provider()
+        models = []
+
+        def fake_request(path, method="GET", payload=None):
+            models.append(payload["model"])
+            return self._overview_reply()
+
+        provider._request_json = fake_request
+        provider.generate_structured_for_step("Write build steps.", ProjectOverview, step_id="assembly")
+        provider.generate_structured_for_step("Plan the design.", ProjectOverview, step_id="web_architect")
+        self.assertEqual(["claude-sonnet-5-5", "claude-test"], models)
+
+    def test_anthropic_fast_model_failure_retries_on_the_main_model(self) -> None:
+        provider = self._anthropic_provider()
+        models = []
+
+        def fake_request(path, method="GET", payload=None):
+            models.append(payload["model"])
+            if payload["model"] == "claude-sonnet-5-5":
+                raise RuntimeError("anthropic request failed with HTTP 404: model not found")
+            return self._overview_reply()
+
+        provider._request_json = fake_request
+        result = provider.generate_structured_for_step("Audit it.", ProjectOverview, step_id="completeness_audit")
+        self.assertEqual("Test Project", result.title)
+        self.assertEqual(["claude-sonnet-5-5", "claude-test"], models)
+
+    def test_anthropic_fast_model_can_be_switched_off(self) -> None:
+        provider = self._anthropic_provider(ANTHROPIC_FAST_MODEL="off")
+        models = []
+
+        def fake_request(path, method="GET", payload=None):
+            models.append(payload["model"])
+            return self._overview_reply()
+
+        provider._request_json = fake_request
+        provider.generate_structured_for_step("Write build steps.", ProjectOverview, step_id="assembly")
+        self.assertEqual(["claude-test"], models)
 
     def test_anthropic_grammar_timeout_falls_back_to_prompt_schema(self) -> None:
         with isolated_llm_env(
@@ -1062,8 +1136,8 @@ class LLMRuntimeTests(unittest.TestCase):
         result = provider.generate_structured("Return a project overview.", ProjectOverview)
 
         self.assertEqual("Test Project", result.title)
-        self.assertIn("output_config", payloads[0])
-        self.assertNotIn("output_config", payloads[1])
+        self.assertIn("format", payloads[0]["output_config"])
+        self.assertEqual({"effort": "medium"}, payloads[1]["output_config"])
         prompt_text = payloads[1]["messages"][0]["content"][-1]["text"]
         self.assertIn("Return only valid JSON", prompt_text)
         self.assertIn('"title"', prompt_text)

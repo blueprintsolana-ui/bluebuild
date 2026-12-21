@@ -38,6 +38,14 @@ DEFAULT_VERTEX_LOCATION = "global"
 DEFAULT_ANTHROPIC_MODEL = "claude-opus-5"
 DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1"
 DEFAULT_ANTHROPIC_VERSION = "2023-06-01"
+# How hard Claude thinks before answering. Left unset, current models think at
+# "high", which made each pipeline step slow; "off" sends no effort setting.
+DEFAULT_ANTHROPIC_EFFORT = "medium"
+ANTHROPIC_EFFORT_LEVELS = {"low", "medium", "high", "xhigh", "max"}
+# Simpler pipeline steps run on a faster, cheaper model; planning, research,
+# part selection and wiring keep the main model. "off" uses the main model everywhere.
+DEFAULT_ANTHROPIC_FAST_MODEL = "claude-sonnet-5-5"
+FAST_MODEL_STEP_IDS = frozenset({"mechanical_fabrication", "assembly", "product_model", "completeness_audit"})
 DEFAULT_OPENAI_MODEL = "gpt-5.6-sol"
 DEFAULT_TIMEOUT_SECONDS = 90.0
 DEFAULT_OPENAI_TIMEOUT_SECONDS = 300.0
@@ -1073,6 +1081,17 @@ class StructuredLLMProvider:
     ) -> Any:
         raise NotImplementedError
 
+    def generate_structured_for_step(
+        self,
+        prompt: str,
+        schema_class: Any,
+        image_bytes: Optional[bytes] = None,
+        image_mime_type: Optional[str] = None,
+        step_id: Optional[str] = None,
+    ) -> Any:
+        """Like generate_structured; providers may pick a model suited to the pipeline step."""
+        return self.generate_structured(prompt, schema_class, image_bytes, image_mime_type)
+
 
 class SimulationProvider(StructuredLLMProvider):
     provider_name = "simulation"
@@ -1416,6 +1435,10 @@ class AnthropicProvider(StructuredLLMProvider):
         self.anthropic_version = _first_env(["ANTHROPIC_VERSION", "CLAUDE_API_VERSION"], DEFAULT_ANTHROPIC_VERSION) or DEFAULT_ANTHROPIC_VERSION
         self.user_agent = _env("LLM_USER_AGENT", DEFAULT_HTTP_USER_AGENT) or DEFAULT_HTTP_USER_AGENT
         self.use_output_config = _first_env_bool(["ANTHROPIC_JSON_SCHEMA_OUTPUT", "CLAUDE_JSON_SCHEMA_OUTPUT"], default=True)
+        effort = (_first_env(["ANTHROPIC_EFFORT", "CLAUDE_EFFORT"], DEFAULT_ANTHROPIC_EFFORT) or "").strip().lower()
+        self.effort = effort if effort in ANTHROPIC_EFFORT_LEVELS else None
+        fast_model = (_first_env(["ANTHROPIC_FAST_MODEL", "CLAUDE_FAST_MODEL"], DEFAULT_ANTHROPIC_FAST_MODEL) or "").strip()
+        self.fast_model = None if fast_model.lower() in {"", "off", "none", "false"} else fast_model
         self.model_name = self.requested_model
         self._validation: Optional[LLMProviderValidation] = None
         self.is_configured = bool(self.api_key and self.base_url)
@@ -1626,6 +1649,22 @@ class AnthropicProvider(StructuredLLMProvider):
                 parts.append(item["text"])
         return "".join(parts).strip()
 
+    def generate_structured_for_step(
+        self,
+        prompt: str,
+        schema_class: Any,
+        image_bytes: Optional[bytes] = None,
+        image_mime_type: Optional[str] = None,
+        step_id: Optional[str] = None,
+    ) -> Any:
+        fast_model = self.fast_model if step_id in FAST_MODEL_STEP_IDS else None
+        if fast_model and fast_model != self.model_name:
+            try:
+                return self._generate_structured(prompt, schema_class, image_bytes, image_mime_type, model=fast_model)
+            except RuntimeError as exc:
+                logger.warning("Fast model %s failed for step %s; retrying with %s: %s", fast_model, step_id, self.model_name, exc)
+        return self.generate_structured(prompt, schema_class, image_bytes, image_mime_type)
+
     def generate_structured(
         self,
         prompt: str,
@@ -1633,13 +1672,24 @@ class AnthropicProvider(StructuredLLMProvider):
         image_bytes: Optional[bytes] = None,
         image_mime_type: Optional[str] = None,
     ) -> Any:
+        return self._generate_structured(prompt, schema_class, image_bytes, image_mime_type, model=self.model_name)
+
+    def _generate_structured(
+        self,
+        prompt: str,
+        schema_class: Any,
+        image_bytes: Optional[bytes],
+        image_mime_type: Optional[str],
+        *,
+        model: str,
+    ) -> Any:
         if not self.is_configured:
             raise RuntimeError("anthropic provider is not configured.")
 
         budget = self._structured_max_tokens(schema_class)
         using_output_config = self.use_output_config
         payload: Dict[str, Any] = {
-            "model": self.model_name,
+            "model": model,
             "max_tokens": budget,
             "system": "You produce concise, valid JSON only. Do not include markdown or commentary.",
             "messages": [
@@ -1657,12 +1707,12 @@ class AnthropicProvider(StructuredLLMProvider):
         }
         if self.temperature is not None:
             payload["temperature"] = self.temperature
+        if self.effort:
+            payload["output_config"] = {"effort": self.effort}
         if using_output_config:
-            payload["output_config"] = {
-                "format": {
-                    "type": "json_schema",
-                    "schema": _anthropic_output_schema(schema_class.model_json_schema()),
-                }
+            payload.setdefault("output_config", {})["format"] = {
+                "type": "json_schema",
+                "schema": _anthropic_output_schema(schema_class.model_json_schema()),
             }
 
         last_error: Optional[Exception] = None
@@ -1676,6 +1726,8 @@ class AnthropicProvider(StructuredLLMProvider):
                 if using_output_config and _is_anthropic_grammar_timeout(exc):
                     using_output_config = False
                     payload.pop("output_config", None)
+                    if self.effort:
+                        payload["output_config"] = {"effort": self.effort}
                     payload["messages"] = [
                         {
                             "role": "user",

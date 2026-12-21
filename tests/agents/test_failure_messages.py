@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
+from forma_core import debug
 from forma_core.agents.failure_messages import generation_failure_message
 
 
@@ -44,6 +46,22 @@ class GenerationFailureMessageTests(unittest.TestCase):
             "This design couldn't be made because a required step failed. Please try again.",
             generation_failure_message({}),
         )
+
+
+class RuntimeErrorMessageTests(unittest.TestCase):
+    def test_raw_provider_key_errors_are_not_shown_to_people(self) -> None:
+        raw = (
+            "Production LLM preflight failed for model provider/configured model: model provider request failed "
+            'with HTTP 401: {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}'
+        )
+        with patch.object(debug, "forma_dev_mode_enabled", return_value=False):
+            message = debug.runtime_safe_error_message(raw)
+        self.assertNotIn("x-api-key", message)
+        self.assertIn("isn't set up correctly", message)
+
+    def test_other_errors_keep_their_text(self) -> None:
+        with patch.object(debug, "forma_dev_mode_enabled", return_value=False):
+            self.assertEqual("Prompt too vague.", debug.runtime_safe_error_message("Prompt too vague."))
 
 
 if __name__ == "__main__":
