@@ -90,7 +90,8 @@ def product_model_prompt(
       recognizable part (for a whiteboard: the wide white panel standing upright in its frame) and spend most of the
       outer parts on the features that make the product look like itself.
     - If the product attaches to or works with a larger everyday object, include that object as a simple casing part at
-      its real size, with the product attached where it is used.
+      its real size, with the product attached where it is used. Never add surroundings such as walls, floors, tables,
+      rooms or people: they make the product look tiny. Show a wall-mounted product on its own, standing upright.
     - Every part must touch another part or rest on the ground. Nothing floats. A separate item such as a pen or
       remote rests on the product or lies on the ground beside it.
     - Rotation happens around the part's own center. A cylinder, tube, cone or capsule stands upright along Z until
