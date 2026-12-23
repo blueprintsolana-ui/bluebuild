@@ -36,6 +36,7 @@ import ChatAccessStatus, { type ChatAccessLoadState } from "./forma-workspace/ch
 import { calculateProjectCostMetrics, resolveProjectComponentInstances } from "../lib/project-cost-metrics";
 import { useFormaAuth } from "../lib/forma-auth";
 import { guestToken } from "../lib/guest-session";
+import { DesignSharingGate } from "../components/design-sharing";
 import { rememberRuntimeConfig, rememberedRuntimeConfig } from "../lib/remembered-runtime-config";
 import { GalleryImageRequests, GalleryPageCache, galleryPageKey } from "../lib/gallery-loading";
 import {
@@ -5916,7 +5917,7 @@ export function FormaWorkspace({
   const activeWorkspaceTab = workspaceTabMeta(effectiveActiveTab);
   const activeWorkspaceNamespace = workspaceNamespaceForTab(effectiveActiveTab);
   const displayedWorkspaceNamespace = activeWorkspaceNamespace;
-  const projectNamespaceContent = (() => {
+  const projectTabContent = (() => {
     switch (activeWorkspaceTab.id) {
       case "overview":
         return (
@@ -6051,6 +6052,25 @@ export function FormaWorkspace({
         return null;
     }
   })();
+  const projectNamespaceContent = (
+    <DesignSharingGate
+      projectId={hostedChatEnabled && !authoringMode && currentUserOwnsProject ? currentProjectId : null}
+      finished={
+        components.length > 0
+        && !isLoading
+        && !activeGeneration
+        && !pendingContextBuildMessage
+        && !(currentProjectChatId && generationRuns[currentProjectChatId])
+        && projectIR?.assembly_metadata?.image_output_status !== "pending"
+      }
+      isGuest={isGuest}
+      getToken={getToken}
+      openSignIn={openSignIn}
+      onChanged={refreshProjectAndChatLists}
+    >
+      {projectTabContent}
+    </DesignSharingGate>
+  );
 
   useEffect(() => {
     // Routed chats are hydrated by the route loader. A project's backend chat

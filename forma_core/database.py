@@ -288,6 +288,10 @@ def _normalize_user_id(value: Optional[str]) -> Optional[str]:
     return normalized or None
 
 
+# Designs with an owner start private; the owner chooses to share a finished one.
+NEW_DESIGN_VISIBILITY = "private"
+
+
 def _normalize_visibility(value: Optional[str]) -> str:
     normalized = (value or "public").strip().lower()
     return normalized if normalized in {"public", "private"} else "public"
@@ -464,7 +468,7 @@ def ensure_project_identity(
     prompt: str = "",
     chat_id: Optional[str] = None,
     created_at: Optional[str] = None,
-    visibility: str = "public",
+    visibility: str = NEW_DESIGN_VISIBILITY,
 ) -> Dict[str, Any]:
     """Create the canonical identity needed before a chat project can build."""
 
@@ -567,7 +571,7 @@ def ensure_chat_project(
     existing_title = existing.get("title") if isinstance(existing, dict) else getattr(existing, "title", None)
     existing_prompt = existing.get("prompt") if isinstance(existing, dict) else getattr(existing, "prompt", None)
     existing_created_at = existing.get("created_at") if isinstance(existing, dict) else getattr(existing, "created_at", None)
-    existing_visibility = existing.get("visibility") if isinstance(existing, dict) else getattr(existing, "visibility", "public")
+    existing_visibility = existing.get("visibility") if isinstance(existing, dict) else getattr(existing, "visibility", None)
     identity = ensure_project_identity(
         canonical_project_id,
         owner,
@@ -575,7 +579,7 @@ def ensure_chat_project(
         prompt=existing_prompt or summary,
         chat_id=chat_id,
         created_at=existing_created_at,
-        visibility=existing_visibility or "public",
+        visibility=existing_visibility or NEW_DESIGN_VISIBILITY,
     )
     canonical_chat_id = identity.get("chat_id") or _normalize_chat_id(chat_id)
 
@@ -699,6 +703,8 @@ def publish_project_revision(
             raise RuntimeError("Could not refresh the generated-project gallery visibility.")
         return project_id
 
+    # Saving also rewrites the canonical identity, so keep the visibility it already has.
+    identity = get_project_identity(project_id)
     save_generated_project(
         project_id=project_id,
         title=(ir.overview.title if ir.overview else brief.summary) or "Untitled Forma Project",
@@ -707,7 +713,7 @@ def publish_project_revision(
         created_at=revision.created_at.isoformat().replace("+00:00", "Z"),
         chat_id=brief.conversation_id,
         owner_user_id=normalized_owner_user_id,
-        visibility=visibility or "public",
+        visibility=visibility or (identity or {}).get("visibility") or NEW_DESIGN_VISIBILITY,
         # Context gathering already owns the chat and its messages. Publishing
         # the gallery projection must not replace that thread with an empty one.
         create_chat_record=False,
@@ -2285,7 +2291,7 @@ def remix_generated_project(source_project_id: str, owner_user_id: str) -> Optio
         "project_id": new_project_id,
         "chat_id": new_chat_id,
         "owner_user_id": normalized_owner_user_id,
-        "visibility": _normalize_visibility(getattr(source, "visibility", None)),
+        "visibility": NEW_DESIGN_VISIBILITY,
         "title": title,
         "prompt": getattr(source, "prompt", None) or "",
         "hardware_ir": hardware_ir,

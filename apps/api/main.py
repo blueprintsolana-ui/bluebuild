@@ -203,6 +203,7 @@ from apps.api.bluebuild_launchpad import launched_coins_for_projects, router as 
 from forma_core.safe_images import UnsafeImageError, sanitize_inline_image
 from apps.api.bluebuild_tiers import BluebuildQuotaMiddleware, router as bluebuild_router
 from apps.api.bluebuild_guests import router as bluebuild_guests_router
+from apps.api.bluebuild_sharing import router as bluebuild_sharing_router
 from apps.api.project_deletion import (
     DELETION_POLICY_VERSION,
     PERMITTED_CONTRIBUTION_PURPOSES,
@@ -393,6 +394,7 @@ app.include_router(version_router)
 app.include_router(opencode_router)
 app.include_router(bluebuild_router)
 app.include_router(bluebuild_guests_router)
+app.include_router(bluebuild_sharing_router)
 app.include_router(launchpad_router)
 
 
@@ -2046,6 +2048,7 @@ def _canonical_project_summary_response(
     *,
     owner_user_id: str,
     hydrate_storage: bool = True,
+    visibility: str = "public",
 ) -> ProjectSummary:
     """Adapt canonical project state to the established gallery response."""
 
@@ -2056,7 +2059,7 @@ def _canonical_project_summary_response(
         project_id=str(revision.project_id),
         chat_id=brief.conversation_id,
         owner_user_id=owner_user_id,
-        visibility="public",
+        visibility=visibility,
         title=title,
         prompt=brief.summary,
         created_at=revision.created_at,
@@ -2684,6 +2687,7 @@ def list_my_projects_endpoint(
                     brief,
                     owner_user_id=owner_user_id,
                     hydrate_storage=False,
+                    visibility=getattr(identity, "visibility", None) or "public",
                 ).model_dump(mode="json"))
             return _with_project_engagement(response, owner_user_id)
         cached, generation = get_cached_project_list("mine", owner_user_id)

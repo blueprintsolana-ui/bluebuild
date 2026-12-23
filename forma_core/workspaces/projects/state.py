@@ -391,6 +391,9 @@ class ProjectStateService:
         overview = getattr(state, "overview", None)
         brief_payload = getattr(brief_record, "payload_json", None)
         brief_payload = brief_payload if isinstance(brief_payload, dict) else {}
+        # New designs start private; keep the owner's choice if they already made one.
+        identity = self._repository.get_project_identity(project)
+        visibility = identity.get("visibility") if isinstance(identity, dict) else None
         self._repository.upsert_project_identity({
             "project_id": project,
             "owner_user_id": owner,
@@ -399,7 +402,7 @@ class ProjectStateService:
             "prompt": str(brief_payload.get("summary") or ""),
             "chat_id": brief_payload.get("conversation_id"),
             "workspace_id": None,
-            "visibility": "public",
+            "visibility": "public" if visibility == "public" else "private",
             "status": "active",
             "created_at": revision.created_at.isoformat(),
             "updated_at": revision.created_at.isoformat(),

@@ -29,6 +29,7 @@ from forma_core.agents.workflows import (
 )
 from forma_core.agents.orchestrator import HardwarePipelineOrchestrator
 from forma_core.database import (
+    NEW_DESIGN_VISIBILITY,
     ensure_project_action_allowed,
     get_latest_project_revision,
     get_project_identity,
@@ -894,7 +895,11 @@ def _persist_updated_project_ir(
             created_at=created_at,
             chat_id=metadata.get("chat_id"),
             owner_user_id=owner_user_id,
-            visibility="public",
+            visibility=(
+                ((get_project_identity(project_id) or {}).get("visibility") or NEW_DESIGN_VISIBILITY)
+                if owner_user_id
+                else "public"
+            ),
         )
     except Exception as exc:
         logger.warning("Failed to persist updated project metadata for %s: %s", project_id, exc)

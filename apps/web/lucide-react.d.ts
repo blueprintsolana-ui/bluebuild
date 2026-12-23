@@ -33,6 +33,8 @@ declare module "lucide-react" {
   export const Download: LucideIcon;
   export const ExternalLink: LucideIcon;
   export const Eye: LucideIcon;
+  export const Globe2: LucideIcon;
+  export const Lock: LucideIcon;
   export const FileBox: LucideIcon;
   export const FileJson: LucideIcon;
   export const FileText: LucideIcon;

@@ -38,7 +38,7 @@ class PersistenceArchitectureTests(unittest.TestCase):
 
         self.assertFalse(database_path.exists())
 
-    def test_canonical_revision_publication_creates_public_gallery_projection_without_replacing_chat(self) -> None:
+    def test_canonical_revision_publication_creates_private_gallery_projection_without_replacing_chat(self) -> None:
         project_id = uuid.uuid4()
         design_brief_id = uuid.uuid4()
         brief = DesignBrief(
@@ -78,16 +78,23 @@ class PersistenceArchitectureTests(unittest.TestCase):
         with patch.object(database, "get_generated_project", return_value=None), patch.object(
             database,
             "save_generated_project",
-        ) as save_project:
+        ) as save_project, patch.object(database, "get_project_identity", return_value=None):
             published_id = database.publish_project_revision(revision, brief, "publication-owner")
 
         self.assertEqual(str(project_id), published_id)
         save_project.assert_called_once()
         saved = save_project.call_args.kwargs
-        self.assertEqual("public", saved["visibility"])
+        self.assertEqual("private", saved["visibility"])
         self.assertFalse(saved["create_chat_record"])
         self.assertEqual("conversation-publication", saved["chat_id"])
         self.assertEqual("conversation-publication", saved["hardware_ir"]["assembly_metadata"]["chat_id"])
+
+        # A design its owner already shared stays public when it is saved again.
+        with patch.object(database, "get_generated_project", return_value=None), patch.object(
+            database, "save_generated_project"
+        ) as save_shared, patch.object(database, "get_project_identity", return_value={"visibility": "public"}):
+            database.publish_project_revision(revision, brief, "publication-owner")
+        self.assertEqual("public", save_shared.call_args.kwargs["visibility"])
 
     def test_legacy_project_iteration_bootstraps_one_canonical_revision_then_appends(self) -> None:
         project_id = str(uuid.uuid4())
