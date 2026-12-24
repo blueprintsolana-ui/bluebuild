@@ -3,10 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConnectionProvider, WalletProvider, useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { WalletReadyState, type WalletName } from "@solana/wallet-adapter-base";
-import { ComputeBudgetProgram, Connection, Keypair, Transaction, type TransactionInstruction } from "@solana/web3.js";
-import { NATIVE_MINT } from "@solana/spl-token";
-import BN from "bn.js";
-import { OnlinePumpSdk, PUMP_SDK, getBuyTokenAmountFromSolAmount } from "@pump-fun/pump-sdk";
+import { Keypair } from "@solana/web3.js";
 
 import {
   LaunchpadError,
@@ -20,14 +17,12 @@ import {
   type LaunchForm,
   type LaunchedCoin,
 } from "../lib/launchpad";
+import { LaunchStepError, createCoinInstructions, firstBuyInstructions, signAndSend, waitForConfirmation } from "../lib/launch-transactions";
 import { PitchDeckPreview, type LaunchImageOption, type LaunchPreview } from "./pitch-deck-preview";
 
 export type { LaunchImageOption, LaunchPreview };
 
 const LAMPORTS_PER_SOL = 1_000_000_000;
-const CREATE_COMPUTE_UNITS = 150_000;
-const BUY_COMPUTE_UNITS = 160_000;
-const PRIORITY_MICRO_LAMPORTS = 250_000;
 /** Rough reserve for pump.fun's creation cost, rent and network fees. */
 const LAUNCH_COST_ESTIMATE_SOL = 0.03;
 
@@ -50,29 +45,8 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function solToLamports(value: number) {
-  return new BN(Math.round(value * LAMPORTS_PER_SOL));
-}
-
-function withBudget(units: number, instructions: TransactionInstruction[]) {
-  return [
-    ComputeBudgetProgram.setComputeUnitLimit({ units }),
-    ComputeBudgetProgram.setComputeUnitPrice({ microLamports: PRIORITY_MICRO_LAMPORTS }),
-    ...instructions,
-  ];
-}
-
-async function waitForConfirmation(connection: Connection, signature: string, lastValidBlockHeight: number) {
-  for (;;) {
-    const { value } = await connection.getSignatureStatuses([signature]);
-    const status = value[0];
-    if (status?.err) throw new LaunchpadError("The transaction failed on-chain. No coin was created.");
-    if (status?.confirmationStatus === "confirmed" || status?.confirmationStatus === "finalized") return;
-    if ((await connection.getBlockHeight()) > lastValidBlockHeight) {
-      throw new LaunchpadError("The network didn't confirm the transaction in time. Please try again.");
-    }
-    await sleep(1500);
-  }
+function walletCancelled(error: unknown) {
+  return !(error instanceof LaunchStepError) && /reject|cancel|denied/i.test(String((error as Error)?.message || error));
 }
 
 /** The Launch coin tab's form (design: Bluebuild App.dc.html, Launch coin), with its own wallet connection. */
@@ -95,7 +69,7 @@ export default function LaunchCoinForm(props: LaunchCoinFormProps) {
 
 function LaunchCoinFormBody({ projectId, initialForm, images, maxInitialBuySol, getToken, onLaunched, preview }: LaunchCoinFormProps) {
   const { connection } = useConnection();
-  const { wallets, wallet, select, connect, disconnect, connected, connecting, publicKey, signAllTransactions, signTransaction } = useWallet();
+  const { wallets, wallet, select, connect, disconnect, connected, connecting, publicKey, signTransaction } = useWallet();
   const [form, setForm] = useState<LaunchForm>(initialForm);
   const [imageChoice, setImageChoice] = useState<string | null>(images[0]?.src || null);
   const [uploadedImage, setUploadedImage] = useState<string | null>(null);
@@ -176,7 +150,9 @@ function LaunchCoinFormBody({ projectId, initialForm, images, maxInitialBuySol, 
   const launch = useCallback(async () => {
     if (!publicKey || !logoSrc || formProblem) return;
     setError(null);
+    let sent = false;
     try {
+      if (!signTransaction) throw new LaunchpadError("This wallet can't sign launches. Try Phantom or Solflare.");
       setPhase({ step: "working", message: "Building your pitch deck and coin details (about a minute)…" });
       const token = await getToken();
       const mint = Keypair.generate();
@@ -188,60 +164,22 @@ function LaunchCoinFormBody({ projectId, initialForm, images, maxInitialBuySol, 
         token,
       );
 
-      setPhase({ step: "working", message: "Building the pump.fun transaction…" });
-      const common = {
-        mint: mint.publicKey,
-        name: prepared.name,
-        symbol: prepared.symbol,
-        uri: prepared.metadata_uri,
-        creator: publicKey,
-        user: publicKey,
-        mayhemMode: false,
-      };
-      let createInstructions: TransactionInstruction[];
-      let buyInstructions: TransactionInstruction[] = [];
-      if (prepared.initial_buy_sol > 0) {
-        const online = new OnlinePumpSdk(connection);
-        const [global, feeConfig] = await Promise.all([online.fetchGlobal(), online.fetchFeeConfig()]);
-        const solAmount = solToLamports(prepared.initial_buy_sol);
-        const amount = getBuyTokenAmountFromSolAmount({
-          global,
-          feeConfig,
-          mintSupply: null,
-          bondingCurve: null,
-          amount: solAmount,
-          quoteMint: NATIVE_MINT,
-        });
-        // [create, create token account, buy]: too large for one transaction with our
-        // metadata link, so the first buy goes in a second transaction right after.
-        const instructions = await PUMP_SDK.createV2AndBuyInstructions({ ...common, global, amount, solAmount });
-        createInstructions = instructions.slice(0, 1);
-        buyInstructions = instructions.slice(1);
-      } else {
-        createInstructions = [await PUMP_SDK.createV2Instruction(common)];
-      }
-
-      const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
-      const createTx = new Transaction({ feePayer: publicKey, blockhash, lastValidBlockHeight }).add(
-        ...withBudget(CREATE_COMPUTE_UNITS, createInstructions),
+      setPhase({ step: "working", message: "Approve the coin in your wallet…" });
+      const create = await signAndSend(
+        connection,
+        publicKey,
+        await createCoinInstructions({
+          mint: mint.publicKey,
+          user: publicKey,
+          name: prepared.name,
+          symbol: prepared.symbol,
+          uri: prepared.metadata_uri,
+        }),
+        signTransaction,
+        mint,
       );
-      createTx.partialSign(mint);
-      const transactions = [createTx];
-      if (buyInstructions.length) {
-        transactions.push(
-          new Transaction({ feePayer: publicKey, blockhash, lastValidBlockHeight }).add(
-            ...withBudget(BUY_COMPUTE_UNITS, buyInstructions),
-          ),
-        );
-      }
-
-      setPhase({ step: "working", message: "Waiting for wallet signature…" });
-      const signed = signAllTransactions
-        ? await signAllTransactions(transactions)
-        : await Promise.all(transactions.map((transaction) => signTransaction!(transaction)));
-
-      setPhase({ step: "working", message: "Launching on pump.fun…" });
-      const createSignature = await connection.sendRawTransaction(signed[0].serialize(), { maxRetries: 5 });
+      sent = true;
+      const createSignature = create.signature;
       try {
         window.localStorage.setItem(
           PENDING_LAUNCH_KEY,
@@ -250,19 +188,8 @@ function LaunchCoinFormBody({ projectId, initialForm, images, maxInitialBuySol, 
       } catch {
         // Resuming after a refresh is a convenience only.
       }
-      await waitForConfirmation(connection, createSignature, lastValidBlockHeight);
-
-      let buyNote: string | null = null;
-      if (signed[1]) {
-        setPhase({ step: "working", message: "Coin created. Placing your first buy…" });
-        try {
-          const buySignature = await connection.sendRawTransaction(signed[1].serialize(), { maxRetries: 5 });
-          await waitForConfirmation(connection, buySignature, lastValidBlockHeight);
-          buyNote = `Your first buy of ${prepared.initial_buy_sol} SOL went through.`;
-        } catch {
-          buyNote = "Your coin is live, but the first buy didn't go through (the price may have moved). You can buy on pump.fun.";
-        }
-      }
+      setPhase({ step: "working", message: "Launching on pump.fun…" });
+      await waitForConfirmation(connection, createSignature, create.lastValidBlockHeight);
 
       setPhase({ step: "working", message: "Recording your coin on Bluebuild…" });
       let coin: LaunchedCoin | undefined;
@@ -281,19 +208,43 @@ function LaunchCoinFormBody({ projectId, initialForm, images, maxInitialBuySol, 
       } catch {
         // Ignore storage failures.
       }
+      // The coin is live and recorded. The first buy is a separate approval, because a wallet can
+      // only check a purchase once the coin exists.
+      let buyNote: string | null = null;
+      if (prepared.initial_buy_sol > 0) {
+        setPhase({ step: "working", message: "Your coin is live. Approve your first buy in your wallet…" });
+        try {
+          const buy = await signAndSend(
+            connection,
+            publicKey,
+            await firstBuyInstructions(connection, { mint: mint.publicKey, user: publicKey, sol: prepared.initial_buy_sol }),
+            signTransaction,
+          );
+          await waitForConfirmation(connection, buy.signature, buy.lastValidBlockHeight);
+          buyNote = `Your first buy of ${prepared.initial_buy_sol} SOL went through.`;
+        } catch (caught) {
+          console.error("First buy failed", caught);
+          buyNote = walletCancelled(caught)
+            ? "Your coin is live. You skipped the first buy, so you can buy on pump.fun instead."
+            : "Your coin is live, but the first buy wasn't confirmed. Check your wallet's activity before buying on pump.fun.";
+        }
+      }
       setPhase({ step: "done", coin, buyNote });
       onLaunched(coin);
     } catch (caught) {
-      const message =
-        caught instanceof LaunchpadError
-          ? caught.message
-          : /reject|cancel|denied/i.test(String((caught as Error)?.message || caught))
+      console.error("Coin launch failed", caught);
+      const known = caught instanceof LaunchpadError || caught instanceof LaunchStepError;
+      const message = sent || (caught instanceof LaunchStepError && caught.maybeSent)
+        ? `${known ? (caught as Error).message : "We lost track of the launch."} Check your wallet's activity and reload this page before trying again, so you don't launch twice.`
+        : known
+          ? `${(caught as Error).message} Nothing was launched.`
+          : walletCancelled(caught)
             ? "You cancelled the request in your wallet. Nothing was launched."
-            : "The launch didn't go through. Nothing was charged unless your wallet shows a completed transaction.";
+            : `The launch stopped before anything was sent. (${String((caught as Error)?.message || caught).slice(0, 140)})`;
       setError(message);
       setPhase({ step: "form" });
     }
-  }, [connection, form, formProblem, getToken, logoSrc, onLaunched, projectId, publicKey, signAllTransactions, signTransaction]);
+  }, [connection, form, formProblem, getToken, logoSrc, onLaunched, projectId, publicKey, signTransaction]);
 
   // With no wallet yet, the big button connects the first wallet found instead of sitting disabled.
   const needsWallet = !publicKey && availableWallets.length > 0 && !busy && phase.step === "form";
@@ -467,6 +418,7 @@ function LaunchCoinFormBody({ projectId, initialForm, images, maxInitialBuySol, 
               />
               <span className="text-[11.5px] text-[#7f9ccc]">
                 You pay pump.fun&apos;s small creation and network fees (about {LAUNCH_COST_ESTIMATE_SOL} SOL) plus any first buy. Bluebuild takes no fee.
+                {initialBuy > 0 && " Your wallet asks twice: once to create the coin, then once for this buy."}
               </span>
             </label>
 
