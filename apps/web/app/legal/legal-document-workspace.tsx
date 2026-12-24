@@ -7,6 +7,7 @@ import PublicAppShell, { PUBLIC_CARD_CLASS } from "../../components/public-app-s
 import {
   documentsForSlugs,
   legalDocumentMatchesQuery,
+  legalContact,
   legalEffectiveDate,
   legalEntityName,
   legalLastUpdated,
@@ -19,6 +20,29 @@ const navGroups = [
   { title: "Policies", slugs: primaryLegalSlugs },
   { title: "Reporting", slugs: secondaryLegalSlugs },
 ] as const;
+
+const supportTopics: Record<string, string> = {
+  "privacy-policy": "privacy",
+  "data-contribution-terms": "privacy",
+  "acceptable-use-policy": "safety",
+  "hardware-safety-disclaimer": "safety",
+  "copyright-dmca-policy": "copyright",
+  "security-policy": "security",
+};
+
+/** Policy text with the words "our support form" linked to it. */
+function PolicyText({ text, slug }: { text: string; slug: string }) {
+  const [before, after] = text.split(legalContact);
+  if (after === undefined) return text;
+  const topic = supportTopics[slug];
+  return (
+    <>
+      {before}
+      <Link href={topic ? `/support?topic=${topic}` : "/support"} className="text-emerald-400 underline hover:text-emerald-300">{legalContact}</Link>
+      {after}
+    </>
+  );
+}
 
 export default function LegalDocumentWorkspace({ document }: { document: LegalDocument }) {
   const [query, setQuery] = useState("");
@@ -111,7 +135,7 @@ export default function LegalDocumentWorkspace({ document }: { document: LegalDo
                 <h3 className="text-sm font-medium text-white">{section.heading}</h3>
                 {section.paragraphs?.map((paragraph) => (
                   <p key={paragraph} className="mt-2 text-sm leading-6 text-slate-400">
-                    {paragraph}
+                    <PolicyText text={paragraph} slug={document.slug} />
                   </p>
                 ))}
                 {section.bullets ? (

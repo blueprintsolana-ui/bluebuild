@@ -283,6 +283,7 @@ export function LandingFooter() {
           <a href={X_LINK}>X / TWITTER</a>
           <a href={PUMP_FUN_LINK}>PUMP.FUN</a>
           <Link href="/legal">ABOUT &amp; LEGAL</Link>
+          <Link href="/support">SUPPORT</Link>
         </div>
       </div>
       <div className="lp-titleblock lp-titleblock--light">

@@ -23,7 +23,7 @@ const CLOSED_KEY = "bluebuild:sharing-closed";
 const PENDING_KEY = "bluebuild:pending-share";
 const PENDING_MAX_AGE_MS = 30 * 60 * 1000;
 
-async function request<T>(path: string, init: RequestInit, token: string | null): Promise<T> {
+export async function request<T>(path: string, init: RequestInit, token: string | null): Promise<T> {
   const response = await fetch(`${launchpadApiUrl()}${path}`, {
     ...init,
     cache: "no-store",

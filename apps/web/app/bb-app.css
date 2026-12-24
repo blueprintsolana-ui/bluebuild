@@ -4530,3 +4530,34 @@ html[data-theme="solarized-dark"] .craft-app .bb-panel-btn[aria-expanded="true"]
   background: rgba(58, 112, 196, 0.18);
   overflow-wrap: anywhere;
 }
+
+.bb-support { display: grid; gap: 18px; }
+.bb-support label { display: grid; gap: 7px; color: #f4f7fb; font-size: 15px; font-weight: 600; }
+.bb-support small { color: #a9bedd; font-size: 13px; font-weight: 400; }
+.bb-support input,
+.bb-support select,
+.bb-support textarea {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid #3a70c4;
+  border-radius: 6px;
+  background: #0e2a57;
+  color: #f4f7fb;
+  font: 400 16px/1.5 var(--craft-sans);
+}
+.bb-support textarea { resize: vertical; }
+.bb-support__hint { color: #c9d7ec; font-size: 14px; line-height: 1.5; }
+.bb-support .bb-support__trap { position: absolute; left: -9999px; }
+.bb-support .bb-launch-btn { justify-self: start; }
+
+.bb-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.bb-chips button { min-height: 36px; padding: 0 12px; border: 1px solid #3a70c4; border-radius: 6px; background: #0e2a57; color: #c9d7ec; font: 500 14px var(--craft-sans); cursor: pointer; }
+.bb-chips button[aria-pressed="true"] { border-color: #ffb547; background: #1c4a91; color: #f4f7fb; }
+.bb-chips.is-tabs button { min-height: 42px; padding: 0 18px; font-size: 16px; }
+.bb-support :focus-visible,
+.bb-chips :focus-visible { outline: 2px solid #ffb547; outline-offset: 2px; }
+.bb-admin__message { margin: 8px 0; color: #f4f7fb; white-space: pre-wrap; }
+.bb-admin__contact { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.bb-funding li small { display: block; margin: 6px 0; color: #a9bedd; }
+.bb-funding [role="alert"] { color: #ffc9b8; }

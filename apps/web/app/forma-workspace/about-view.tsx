@@ -9,10 +9,8 @@ import {
   Mail,
   ShieldCheck,
 } from "lucide-react";
-import CopyButton from "../../components/copy-button";
 import { ProviderMark } from "../../components/provider-mark";
 import {
-  legalContactEmail,
   legalDocuments,
   legalEntityName,
 } from "../../lib/legal-docs";
@@ -105,11 +103,10 @@ export default function AboutView() {
                   OpenCode setup
                   <ArrowUpRight className="h-3.5 w-3.5" />
                 </Link>
-                <span className={BUTTON_OUTLINE_CLASS}>
+                <Link href="/support" className={BUTTON_OUTLINE_CLASS}>
                   <Mail className="h-3.5 w-3.5" />
-                  <span className="select-all">{legalContactEmail}</span>
-                  <CopyButton value={legalContactEmail} label="Copy email address" />
-                </span>
+                  Contact support
+                </Link>
                 {companyLinks.map((link) => (
                   <a
                     key={link.href}

@@ -204,6 +204,7 @@ from forma_core.safe_images import UnsafeImageError, sanitize_inline_image
 from apps.api.bluebuild_tiers import BluebuildQuotaMiddleware, router as bluebuild_router
 from apps.api.bluebuild_guests import router as bluebuild_guests_router
 from apps.api.bluebuild_sharing import router as bluebuild_sharing_router
+from apps.api.bluebuild_support import router as bluebuild_support_router
 from apps.api.project_deletion import (
     DELETION_POLICY_VERSION,
     PERMITTED_CONTRIBUTION_PURPOSES,
@@ -395,6 +396,7 @@ app.include_router(opencode_router)
 app.include_router(bluebuild_router)
 app.include_router(bluebuild_guests_router)
 app.include_router(bluebuild_sharing_router)
+app.include_router(bluebuild_support_router)
 app.include_router(launchpad_router)
 
 

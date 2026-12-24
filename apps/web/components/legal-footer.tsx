@@ -1,7 +1,6 @@
 import Link from "next/link";
 import {
   documentsForSlugs,
-  legalContactEmail,
   legalEntityName,
   primaryLegalSlugs,
   secondaryLegalSlugs,
@@ -19,12 +18,9 @@ export default function LegalFooter() {
             Bluebuild
           </Link>
           <p className="mt-3 max-w-sm text-xs leading-5 text-slate-500">{legalEntityName}</p>
-          <a
-            href={`mailto:${legalContactEmail}`}
-            className="mt-2 inline-block text-xs text-slate-400 hover:text-white"
-          >
-            {legalContactEmail}
-          </a>
+          <Link href="/support" className="mt-2 inline-block text-xs text-slate-400 hover:text-white">
+            Contact support
+          </Link>
         </div>
 
         <nav className="grid gap-4 text-xs sm:grid-cols-2" aria-label="Legal">

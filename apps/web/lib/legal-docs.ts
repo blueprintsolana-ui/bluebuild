@@ -1,6 +1,7 @@
-export const legalContactEmail = "[YOUR CONTACT EMAIL]";
+/** The legal pages link these words to /support. */
+export const legalContact = "our support form";
 export const legalEntityName = "BLUEBUILD";
-export const legalLastUpdated = "July 31, 2026";
+export const legalLastUpdated = "December 24, 2026";
 export const legalEffectiveDate = "July 8, 2026";
 
 export type LegalSection = {
@@ -69,7 +70,7 @@ export const legalDocuments: LegalDocument[] = [
       },
       {
         heading: "Contact",
-        paragraphs: [`Questions about these terms can be sent to ${legalContactEmail}.`],
+        paragraphs: [`Questions about these terms can be sent through ${legalContact}.`],
       },
     ],
   },
@@ -134,7 +135,7 @@ export const legalDocuments: LegalDocument[] = [
       },
       {
         heading: "Contact",
-        paragraphs: [`Privacy requests can be sent to ${legalContactEmail}.`],
+        paragraphs: [`Privacy requests can be sent through ${legalContact}.`],
       },
     ],
   },
@@ -181,7 +182,7 @@ export const legalDocuments: LegalDocument[] = [
       },
       {
         heading: "Contact",
-        paragraphs: [`Questions or withdrawal requests can be sent to ${legalContactEmail}.`],
+        paragraphs: [`Questions or withdrawal requests can be sent through ${legalContact}.`],
       },
     ],
   },
@@ -222,7 +223,7 @@ export const legalDocuments: LegalDocument[] = [
       },
       {
         heading: "Reporting",
-        paragraphs: [`Report abuse, safety concerns, or security issues to ${legalContactEmail}.`],
+        paragraphs: [`Report abuse, safety concerns, or security issues through ${legalContact}.`],
       },
     ],
   },
@@ -261,7 +262,7 @@ export const legalDocuments: LegalDocument[] = [
       },
       {
         heading: "Contact",
-        paragraphs: [`Report dangerous outputs or safety issues to ${legalContactEmail}.`],
+        paragraphs: [`Report dangerous outputs or safety issues through ${legalContact}.`],
       },
     ],
   },
@@ -295,7 +296,7 @@ export const legalDocuments: LegalDocument[] = [
       },
       {
         heading: "Contact",
-        paragraphs: [`Questions about cookies or local storage can be sent to ${legalContactEmail}.`],
+        paragraphs: [`Questions about cookies or local storage can be sent through ${legalContact}.`],
       },
     ],
   },
@@ -324,7 +325,7 @@ export const legalDocuments: LegalDocument[] = [
       },
       {
         heading: "Contact",
-        paragraphs: [`Copyright notices can be sent to ${legalContactEmail}.`],
+        paragraphs: [`Copyright notices can be sent through ${legalContact}.`],
       },
     ],
   },
@@ -335,7 +336,7 @@ export const legalDocuments: LegalDocument[] = [
     sections: [
       {
         heading: "Reporting",
-        paragraphs: [`Send vulnerability reports to ${legalContactEmail}. Include affected URLs, API routes, packages, reproduction steps, impact, evidence, and whether any data that was not yours was accessed.`],
+        paragraphs: [`Send vulnerability reports through ${legalContact}. Include affected URLs, API routes, packages, reproduction steps, impact, evidence, and whether any data that was not yours was accessed.`],
       },
       {
         heading: "In Scope",
@@ -390,7 +391,7 @@ export const legalDocuments: LegalDocument[] = [
       },
       {
         heading: "Feedback",
-        paragraphs: [`If you experience an accessibility barrier, contact ${legalContactEmail} with the page or feature, assistive technology or browser details if relevant, and a short description of the problem.`],
+        paragraphs: [`If you experience an accessibility barrier, use ${legalContact} and include the page or feature, assistive technology or browser details if relevant, and a short description of the problem.`],
       },
     ],
   },
