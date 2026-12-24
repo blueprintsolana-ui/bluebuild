@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { defaultLaunchForm, suggestTicker } from "../lib/launchpad-form.ts";
+import { coinNameBytes, defaultLaunchForm, limitCoinName, suggestTicker } from "../lib/launchpad-form.ts";
 
 test("tickers are short initials of the meaningful title words", () => {
   assert.equal(suggestTicker("Smart Water Bottle"), "SWB");
@@ -19,4 +19,13 @@ test("the form starts from the design with optional links empty", () => {
   assert.equal(form.twitter, "");
   assert.equal(form.telegram, "");
   assert.equal(form.initialBuySol, "0");
+});
+
+test("coin names fit pump.fun's 32 byte limit", () => {
+  assert.equal(defaultLaunchForm("InkSync Smart Whiteboard \u2014 a wall whiteboard", "").name, "InkSync Smart Whiteboard - a");
+  for (const title of ["\u{1F680}".repeat(20), "\u00e9".repeat(40), "x".repeat(50), "Smart Bottle"]) {
+    const { name } = defaultLaunchForm(title, "");
+    assert.ok(name && coinNameBytes(name) <= 32 && !name.includes("\ufffd"), title);
+  }
+  assert.equal(limitCoinName("\u2014".repeat(20)), "\u2014".repeat(10));
 });

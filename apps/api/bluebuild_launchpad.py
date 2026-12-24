@@ -186,6 +186,9 @@ def normalize_launch(payload: Dict[str, Any]) -> LaunchDetails:
     description = _clean_text(payload.get("description"), 500)
     if not name:
         raise LaunchValidationError("Give the coin a name.")
+    # pump.fun counts bytes, so "—" or an accented letter uses more than one.
+    if len(name.encode("utf-8")) > 32:
+        raise LaunchValidationError("That coin name is too long for pump.fun. Shorten it, or swap long dashes, accents and emoji for plain letters.")
     if not SYMBOL_RE.match(symbol):
         raise LaunchValidationError("The ticker must be 1 to 10 letters or numbers.")
     if re.search(r"https?://|www\.", name, re.IGNORECASE):

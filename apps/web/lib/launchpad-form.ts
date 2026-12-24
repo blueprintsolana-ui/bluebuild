@@ -19,10 +19,41 @@ export function suggestTicker(title: string): string {
   return ticker.slice(0, 6) || "COIN";
 }
 
+/** pump.fun allows 32 bytes, not 32 characters: "—" or an accented letter uses 2 to 4 of them. */
+export const COIN_NAME_MAX_BYTES = 32;
+
+export function coinNameBytes(name: string): number {
+  return new TextEncoder().encode(name).length;
+}
+
+/** Cuts a name to pump.fun's limit without splitting a character. */
+export function limitCoinName(name: string): string {
+  let result = "";
+  for (const character of name) {
+    if (coinNameBytes(result + character) > COIN_NAME_MAX_BYTES) break;
+    result += character;
+  }
+  return result;
+}
+
+/** A coin name that fits, from the design title: plain punctuation, whole words. */
+export function suggestCoinName(title: string): string {
+  const plain = title
+    .replace(/[\u2010-\u2015]/g, "-")
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/\s+/g, " ")
+    .trim();
+  const cut = limitCoinName(plain);
+  if (cut === plain) return plain;
+  const wholeWords = plain[cut.length] === " " || !cut.includes(" ") ? cut : cut.slice(0, cut.lastIndexOf(" "));
+  return wholeWords.replace(/[\s\-:,;|&(]+$/, "") || cut.trim();
+}
+
 /** The coin's website is always its Bluebuild pitch deck, so it isn't part of the form. */
 export function defaultLaunchForm(title: string, description: string): LaunchForm {
   return {
-    name: title.trim().slice(0, 32),
+    name: suggestCoinName(title),
     symbol: suggestTicker(title),
     description: description.trim().slice(0, 500),
     twitter: "",

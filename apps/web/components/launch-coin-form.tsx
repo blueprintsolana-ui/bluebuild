@@ -6,12 +6,15 @@ import { WalletReadyState, type WalletName } from "@solana/wallet-adapter-base";
 import { Keypair } from "@solana/web3.js";
 
 import {
+  COIN_NAME_MAX_BYTES,
   LaunchpadError,
+  coinNameBytes,
   confirmLaunch,
   fileToDataUrl,
   imageToLogoDataUrl,
   launchpadRpcFetch,
   launchpadRpcUrl,
+  limitCoinName,
   PENDING_LAUNCH_KEY,
   prepareLaunch,
   type LaunchForm,
@@ -134,6 +137,7 @@ function LaunchCoinFormBody({ projectId, initialForm, images, maxInitialBuySol, 
 
   const formProblem = useMemo(() => {
     if (!form.name.trim()) return "Give the coin a name.";
+    if (coinNameBytes(form.name.trim()) > COIN_NAME_MAX_BYTES) return "Make the coin name a little shorter.";
     if (!/^[A-Za-z0-9]{1,10}$/.test(form.symbol.trim().replace(/^\$/, ""))) return "The ticker must be 1 to 10 letters or numbers.";
     if (!Number.isFinite(initialBuy) || initialBuy < 0 || initialBuy > maxInitialBuySol) {
       return `The first buy must be between 0 and ${maxInitialBuySol} SOL.`;
@@ -320,7 +324,10 @@ function LaunchCoinFormBody({ projectId, initialForm, images, maxInitialBuySol, 
 
             <label className="bb-field">
               <span className="bb-field__label">Coin name</span>
-              <input className="bb-input" value={form.name} maxLength={32} onChange={update("name")} disabled={busy} placeholder="Smart Sip Bottle" />
+              <input className="bb-input" value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: limitCoinName(event.target.value) }))} disabled={busy} placeholder="Smart Sip Bottle" />
+              <span className="text-[11.5px] text-[#7f9ccc]">
+                {coinNameBytes(form.name)} of {COIN_NAME_MAX_BYTES} used. Emoji, accents and long dashes count as more than one.
+              </span>
             </label>
             <label className="bb-field">
               <span className="bb-field__label">Ticker</span>

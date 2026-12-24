@@ -91,6 +91,7 @@ class LaunchValidationTests(unittest.TestCase):
         cases = {
             "ticker": launch_payload(symbol="TOO-LONG-TICKER"),
             "reserved": launch_payload(name="Bluebuild Official"),
+            "name over 32 bytes": launch_payload(name="InkSync Smart Whiteboard — a wal"),
             "url name": launch_payload(name="visit https://scam.example"),
             "twitter host": launch_payload(twitter="https://evil.example/x"),
             "buy cap": launch_payload(initial_buy_sol="500"),

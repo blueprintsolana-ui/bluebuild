@@ -7,7 +7,7 @@
 import { webConfig } from "./config";
 import type { LaunchForm } from "./launchpad-form";
 
-export { defaultLaunchForm, suggestTicker, type LaunchForm } from "./launchpad-form";
+export { COIN_NAME_MAX_BYTES, coinNameBytes, defaultLaunchForm, limitCoinName, suggestTicker, type LaunchForm } from "./launchpad-form";
 
 export type LaunchedCoin = {
   id: string;
