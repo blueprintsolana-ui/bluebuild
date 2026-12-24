@@ -2409,6 +2409,20 @@ html[data-theme="solarized-dark"] .craft-app .bb-panel-btn[aria-expanded="true"]
   font: 500 11.5px/1.65 var(--craft-mono);
 }
 
+.bb-launch__private {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid rgba(255, 181, 71, 0.6);
+  border-radius: 8px;
+  color: #dbe6f7;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.bb-launch__private strong {
+  color: #ffb547;
+}
+
 /* Pitch deck preview */
 .bb-deck-wrap {
   perspective: 1000px;

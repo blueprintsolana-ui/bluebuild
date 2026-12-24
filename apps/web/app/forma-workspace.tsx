@@ -55,7 +55,7 @@ import {
 } from "../lib/conversation-build-state";
 import CopyButton from "../components/copy-button";
 import { LaunchCoinPanel } from "../components/launch-coin-panel";
-import { buildPipelineView } from "../lib/pipeline-view";
+import { STEP_COPY, buildPipelineView } from "../lib/pipeline-view";
 import { AgentPipelineCard } from "./forma-workspace/agent-pipeline";
 import {
   useAdminSession,
@@ -398,6 +398,13 @@ const defaultAgentPipelineSteps: AgentPipelineStep[] = [
     duration_ms: 5500,
   },
   {
+    id: "cad_generation",
+    agent: "CAD Agent",
+    label: "Authoring native CAD",
+    description: "Authoring native CAD geometry when the design needs it.",
+    duration_ms: 6500,
+  },
+  {
     id: "package_project",
     agent: "Project Packager",
     label: "Packaging project artifacts",
@@ -414,6 +421,29 @@ const optionalImagePipelineStep: AgentPipelineStep = {
   duration_ms: 8000,
   optional: true,
 };
+
+/**
+ * The web research workflow's steps, built in so a build started before the backend's step list
+ * arrives (it can take seconds to wake up) still ticks off the right steps.
+ */
+const webResearchPipelineSteps: AgentPipelineStep[] = Object.entries(STEP_COPY).map(([id, copy]) => (
+  id === optionalImagePipelineStep.id
+    ? optionalImagePipelineStep
+    : { id, agent: copy.agent, label: copy.name, description: copy.status }
+));
+
+function builtInPipelineSteps(workflow?: string | null): AgentPipelineStep[] {
+  return workflow === WEB_RESEARCH_WORKFLOW_ID ? webResearchPipelineSteps : defaultAgentPipelineSteps;
+}
+
+/** Keep the run's step list unless its events show that a different workflow is running. */
+function pipelineStepsForEvents(steps: AgentPipelineStep[], events: AgentPipelineEvent[]): AgentPipelineStep[] {
+  const known = new Set(steps.map((step) => step.id));
+  const other = events.find((event) => event.step_id !== optionalImagePipelineStep.id && !known.has(event.step_id));
+  if (!other) return steps;
+  const replacement = builtInPipelineSteps(other.workflow);
+  return replacement.some((step) => step.id === other.step_id) ? replacement : steps;
+}
 
 const CHAT_DIAGNOSTIC_CHARACTER_LIMIT = 420;
 
@@ -901,7 +931,7 @@ function progressFromJobEvents(
   if (!events.length) return null;
   const previousEvents = normalizeAgentPipelineEvents(fallback.events);
   if (fallback.synced && previousEvents.length > events.length) return fallback;
-  const steps = stepsForPipelineRun(fallback.steps, includeImage);
+  const steps = stepsForPipelineRun(pipelineStepsForEvents(fallback.steps, events), includeImage);
   const indexByStep = new Map(steps.map((step, index) => [step.id, index]));
   let currentStepIndex = fallback.currentStepIndex;
   for (const event of events) {
@@ -1785,6 +1815,8 @@ export function FormaWorkspace({
   const hasRenderableCadModel = Boolean(currentCadDescriptor && currentCadDescriptor.kind !== "unsupported");
   const [projectHistory, setProjectHistory] = useState<any[]>([]);
   const [myProjectHistory, setMyProjectHistory] = useState<any[]>([]);
+  const myProjectHistoryRef = useRef(myProjectHistory);
+  myProjectHistoryRef.current = myProjectHistory;
   const [projectHistoryPage, setProjectHistoryPage] = useState(0);
   const [myProjectHistoryPage, setMyProjectHistoryPage] = useState(0);
   const [projectHistoryTotal, setProjectHistoryTotal] = useState(0);
@@ -1877,7 +1909,7 @@ export function FormaWorkspace({
   const [visualDecisionError, setVisualDecisionError] = useState<string | null>(null);
   const [generationWorkflow, setGenerationWorkflow] = useState(DEFAULT_WORKFLOW_ID);
   const [generationWorkflows, setGenerationWorkflows] = useState<GenerationWorkflowOption[]>(defaultGenerationWorkflows);
-  const [agentPipelineSteps, setAgentPipelineSteps] = useState<AgentPipelineStep[]>(defaultAgentPipelineSteps);
+  const [agentPipelineSteps, setAgentPipelineSteps] = useState<AgentPipelineStep[]>([]);
   const [generationLlms, setGenerationLlms] = useState<GenerationLlmOption[]>([]);
   const [generationLlmKeyValue, setGenerationLlmKeyValue] = useState("");
   const [generationLlmsLoaded, setGenerationLlmsLoaded] = useState(false);
@@ -2246,7 +2278,9 @@ export function FormaWorkspace({
   };
 
   const rememberProjectRecord = (record: any) => {
-    const normalizedRecord = normalizeProjectHistoryRecord(record);
+    // New designs are private until their owner shares them.
+    const known = myProjectHistoryRef.current.find((project: any) => project?.project_id === record?.project_id);
+    const normalizedRecord = normalizeProjectHistoryRecord({ visibility: known?.visibility || "private", ...record });
     if (!normalizedRecord) return;
     const mergeProject = (projects: any[]) => (
       [normalizedRecord, ...projects.filter((project: any) => project?.project_id !== normalizedRecord.project_id)]
@@ -3107,6 +3141,7 @@ export function FormaWorkspace({
 
   const fetchAgentPipelineSteps = async (workflowId: string) => {
     pipelineStepsRequestStartedRef.current = true;
+    if (pipelineStepsLastRequestedWorkflowRef.current !== workflowId) setAgentPipelineSteps([]);
     pipelineStepsLastRequestedWorkflowRef.current = workflowId;
     pipelineStepsAbortRef.current?.abort();
     const controller = new AbortController();
@@ -4419,7 +4454,12 @@ export function FormaWorkspace({
     const frontendJobId = newFrontendJobId();
     const userMessageId = newChatMessageId();
     const assistantMessageId = newChatMessageId();
-    const pipelineProgress = createAgentPipelineProgress(agentPipelineSteps, generateProductImage, chatTimestamp(), frontendJobId);
+    const pipelineProgress = createAgentPipelineProgress(
+      agentPipelineSteps.length ? agentPipelineSteps : builtInPipelineSteps(generationWorkflow),
+      generateProductImage,
+      chatTimestamp(),
+      frontendJobId,
+    );
     const workflowLabel = selectedGenerationWorkflow?.label || generationWorkflow;
     const providerSuffix = selectedWorkflowUsesExternalSources ? " via live web sources" : "";
     const loadingMessage = formaDevMode
@@ -6006,6 +6046,7 @@ export function FormaWorkspace({
         return currentProjectId ? (
           <LaunchCoinPanel
             projectId={currentProjectId}
+            isPrivate={currentProjectPrivate}
             title={projectTitle}
             description={projectDescription}
             images={(renders.length ? renders : projectImageCandidates).map((candidate) => ({ src: candidate.src, label: candidate.label }))}

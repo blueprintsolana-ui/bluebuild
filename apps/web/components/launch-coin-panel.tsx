@@ -20,6 +20,7 @@ const LaunchCoinForm = dynamic(() => import("./launch-coin-form"), { ssr: false 
 
 type LaunchCoinPanelProps = {
   projectId: string;
+  isPrivate: boolean;
   title: string;
   description: string;
   images: LaunchImageOption[];
@@ -31,7 +32,7 @@ function shortLink(url: string) {
 }
 
 /** Launch coin tab: the inline launch form, or the coin once it exists. */
-export function LaunchCoinPanel({ projectId, title, description, images, preview }: LaunchCoinPanelProps) {
+export function LaunchCoinPanel({ projectId, isPrivate, title, description, images, preview }: LaunchCoinPanelProps) {
   const { getToken, isGuest, isLoaded, openSignIn } = useFormaAuth();
   const [status, setStatus] = useState<LaunchpadProjectStatus | null>(null);
   const [failed, setFailed] = useState(false);
@@ -125,7 +126,15 @@ export function LaunchCoinPanel({ projectId, title, description, images, preview
 
   return (
     <div className="bb-sheet h-full min-w-0 overflow-y-auto overflow-x-hidden">
-      <div className="bb-sheet__body is-tight">{body}</div>
+      <div className="bb-sheet__body is-tight">
+        {isPrivate && !status?.launch && (
+          <p className="bb-launch__private" role="note">
+            <strong>This design is private, but its coin page won&apos;t be.</strong> Launching makes a permanent public
+            page with this design&apos;s pictures, parts and 3D model. The design itself stays out of Community.
+          </p>
+        )}
+        {body}
+      </div>
     </div>
   );
 }

@@ -50,6 +50,7 @@ async function setup(page: Page, baseURL: string) {
     if (path === `/projects/${projectId}`) return route.fulfill({ json: { project_id: projectId, chat_id: chatId, can_chat: true, project_ir: projectIr } });
     if (["/projects", "/my/projects", "/community/projects"].includes(path)) return route.fulfill({ json: { items: [], total: 0, has_more: false } });
     if (["/a2a/jobs", "/example-project-object-jobs"].includes(path)) return route.fulfill({ json: [] });
+    if (path.startsWith("/launchpad/projects/")) return route.fulfill({ json: { can_launch: true, enabled: true, launch: null, max_initial_buy_sol: 1 } });
     if (path === "/admin/session") return route.fulfill({ json: { is_admin: false } });
     if (path === "/pipeline/steps") return route.fulfill({ json: { steps: [] } });
     return route.fulfill({ json: { status: "ok" } });
@@ -99,4 +100,9 @@ test("closing the question keeps the design private and doesn't ask again", asyn
   await expect(page.getByText("only you can see this")).toBeVisible({ timeout: 30_000 });
   await expect(question).toHaveCount(0);
   expect(state.saved).toEqual([]);
+  await page.setViewportSize({ width: 1100, height: 1100 });
+  await page.getByRole("button", { name: "Launch coin" }).first().click();
+  await expect(page.getByText("This design is private, but its coin page won't be.")).toBeVisible({ timeout: 15_000 });
+  await page.getByText("This design is private, but its coin page won't be.").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "test-results/launch-private.png" });
 });
