@@ -59,6 +59,7 @@ RPC_METHODS = {
     "sendTransaction",
     "simulateTransaction",
 }
+CID_RE = re.compile(r"^(Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{50,70})$")
 SYMBOL_RE = re.compile(r"^[A-Z0-9]{1,10}$")
 HANDLE_RE = re.compile(r"^@?([A-Za-z0-9_]{1,15})$")
 TELEGRAM_HANDLE_RE = re.compile(r"^@?([A-Za-z0-9_]{5,32})$")
@@ -595,6 +596,28 @@ async def launchpad_project(project_id: str, user: UserContext = Depends(optiona
     }
 
 
+def _pin_to_ipfs(filename: str, content: bytes, content_type: str) -> Optional[str]:
+    """Publish a coin file on IPFS, where coin apps look first. None when it's off or unavailable."""
+    token = _env("PINATA_JWT")
+    if not token:
+        return None
+    try:
+        response = httpx.post(
+            "https://uploads.pinata.cloud/v3/files",
+            headers={"Authorization": f"Bearer {token}"},
+            data={"network": "public", "name": filename},
+            files={"file": (filename, content, content_type)},
+            timeout=10,
+        )
+        response.raise_for_status()
+        cid = str(response.json()["data"]["cid"])
+        return f"https://ipfs.io/ipfs/{cid}" if CID_RE.match(cid) else None
+    except Exception as exc:
+        # Our own storage still works, only slower to show up, so a launch never fails over this.
+        logger.warning("IPFS upload failed, using Bluebuild storage: %s", type(exc).__name__)
+        return None
+
+
 @router.post("/launchpad/projects/{project_id}/prepare")
 async def prepare_launch(project_id: str, request: Request, user: UserContext = Depends(require_user_context)) -> Dict[str, Any]:
     _require_enabled()
@@ -649,10 +672,16 @@ async def prepare_launch(project_id: str, request: Request, user: UserContext = 
         image_url = await run_in_threadpool(
             db.put_file, f"{launch_id}.{details.image_ext}", details.image_bytes, details.image_type
         )
-        metadata = build_metadata(details, image_url, created_on)
-        metadata_uri = await run_in_threadpool(
-            db.put_file, f"{launch_id}.json", json.dumps(metadata, ensure_ascii=False).encode("utf-8"), "application/json"
+        ipfs_image = await run_in_threadpool(
+            _pin_to_ipfs, f"{launch_id}.{details.image_ext}", details.image_bytes, details.image_type
         )
+        metadata = build_metadata(details, ipfs_image or image_url, created_on)
+        metadata_bytes = json.dumps(metadata, ensure_ascii=False).encode("utf-8")
+        metadata_uri = await run_in_threadpool(db.put_file, f"{launch_id}.json", metadata_bytes, "application/json")
+        if ipfs_image:
+            metadata_uri = await run_in_threadpool(
+                _pin_to_ipfs, f"{launch_id}.json", metadata_bytes, "application/json"
+            ) or metadata_uri
         await run_in_threadpool(db.insert, {
             "id": launch_id,
             "project_id": getattr(project, "project_id", None) or project_id,

@@ -1,368 +1,399 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { ArrowUpRight, Maximize2 } from "lucide-react";
 
-import CaidLogo from "./caid-logo";
 import CopyButton from "./copy-button";
 import ImageLightbox from "./image-lightbox";
-import type { CoinPageData } from "../lib/coin-page";
+import { Wordmark } from "./landing/wordmark";
+import { CountUp, useSheetReveal } from "./pitch-deck-motion";
+import type { CoinPageData, PitchPart } from "../lib/coin-page";
+import { costRows, money, partsHeadline, shortSpec } from "../lib/pitch-deck";
 import { resolveProductModel } from "../lib/product-model";
 
 const ProductModelViewer = dynamic(() => import("./product-model-viewer"), {
   ssr: false,
-  loading: () => (
-    <div className="flex h-[280px] items-center justify-center rounded-xl border border-[var(--forma-border)] bg-[var(--forma-surface-muted)] text-xs uppercase tracking-[0.14em] text-[var(--forma-text-muted)] sm:h-[380px]">
-      Loading 3D model...
-    </div>
-  ),
+  loading: () => <div className="pd-loading">Loading 3D model…</div>,
 });
 
-const card = "rounded-xl border border-[var(--forma-border)] bg-[var(--forma-surface)]";
-const bodyText = "text-sm leading-7 text-[var(--forma-text-body)]";
+type Sheet = { id: string; label: string; title: string; content: ReactNode };
+
+/** Parts shown before "Show more". */
+const MAIN_PARTS = 8;
+
+/** Sets the item's place in its sheet's staggered entrance. */
+const order = (index: number) => ({ "--i": index }) as CSSProperties;
 
 function firstSentence(text: string) {
   const match = text.match(/^.*?[.!?](\s|$)/);
   return (match ? match[0] : text).trim();
 }
 
-function shortAddress(address: string) {
-  return `${address.slice(0, 6)}…${address.slice(-6)}`;
-}
-
-function money(value: number) {
-  return value >= 1000
-    ? `$${Math.round(value).toLocaleString("en-US")}`
-    : `$${value.toFixed(2)}`;
-}
-
-type DeckSection = { id: string; title: string; content: ReactNode };
-
-function DeckSlide({ number, section }: { number: number; section: DeckSection }) {
+function BulletList({ items }: { items: string[] }) {
   return (
-    <section id={section.id} className="scroll-mt-20 border-t border-[var(--forma-border)] pt-10">
-      <div className="grid gap-6 lg:grid-cols-[14rem_1fr]">
-        <div>
-          <div className="font-mono text-xs text-[#ffb547]">{String(number).padStart(2, "0")}</div>
-          <h2 className="mt-1 text-xl font-semibold tracking-tight text-[var(--forma-text-strong)]">{section.title}</h2>
-        </div>
-        <div className="min-w-0">{section.content}</div>
-      </div>
-    </section>
+    <ul className="pd-bullets">
+      {items.map((item, index) => <li key={item} className="pd-item" style={order(index)}>{item}</li>)}
+    </ul>
+  );
+}
+
+function PartsTable({ parts }: { parts: PitchPart[] }) {
+  const [all, setAll] = useState(false);
+  const dearest = Math.max(0, ...parts.map((part) => part.cost_usd || 0));
+  // The first few parts are the dearest; a long tail of resistors would bury them.
+  const main = parts.length > MAIN_PARTS + 2 ? parts.slice(0, MAIN_PARTS) : parts;
+  const rest = parts.slice(main.length);
+  const restCost = rest.reduce((sum, part) => sum + (part.cost_usd || 0), 0);
+  return (
+    <>
+    <table className="pd-parts">
+      <thead>
+        <tr>
+          <th scope="col">Part and why it&apos;s there</th>
+          <th scope="col">Qty</th>
+          <th scope="col">{dearest > 0 ? "Cost" : ""}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {(all ? parts : main).map((part, index) => (
+          <tr key={part.name} className="pd-item" style={order(Math.min(index, 10))}>
+            <td>
+              <b>{part.name}</b>
+              {(part.why || part.category) && <span>{part.why || part.category}</span>}
+              {part.cost_usd ? (
+                <i className="pd-parts__bar" aria-hidden="true" style={{ width: `${Math.max(1, (part.cost_usd / dearest) * 100)}%` }} />
+              ) : null}
+            </td>
+            <td>×{part.count}</td>
+            <td>{part.cost_usd ? money(part.cost_usd) : ""}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+    {rest.length > 0 && (
+      <button type="button" className="pd-btn pd-parts__more" aria-expanded={all} onClick={() => setAll(!all)}>
+        {all ? "Show main parts only" : `Show ${rest.length} smaller parts${restCost ? ` (${money(restCost)} together)` : ""}`}
+      </button>
+    )}
+    </>
   );
 }
 
 export default function CoinProductPage({ launch, pitch }: CoinPageData) {
+  const root = useRef<HTMLDivElement>(null);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [view, setView] = useState(0);
+  const [active, setActive] = useState("cover");
+  useSheetReveal(root);
+
   const copy = pitch?.copy || null;
   const title = pitch?.title || launch.name;
   const description = pitch?.description || launch.description;
   const tagline = copy?.tagline || (description ? firstSentence(description) : "");
   const images = pitch?.images?.length ? pitch.images : [{ url: launch.image_url, label: launch.name }];
+  const shown = images[Math.min(view, images.length - 1)];
   const model = useMemo(
     () => resolveProductModel(pitch?.product_model, pitch?.mechanical, Array.isArray(pitch?.components) ? pitch.components : []),
     [pitch],
   );
   const highlights = copy?.highlights?.length ? copy.highlights : pitch?.features || [];
   const materials = copy?.materials?.length ? copy.materials : pitch?.fabrication || [];
-  const howItWorks = copy?.how_it_works?.length
+  const steps = copy?.how_it_works?.length
     ? copy.how_it_works
     : (pitch?.subsystems || []).map((system) => `${system.name}: ${system.purpose}`);
-  const estimates = copy?.production_estimates || [];
+  const costs = costRows(copy?.production_estimates || [], copy?.tooling_cost_usd);
+  const priciest = Math.max(1, ...costs.map((row) => row.total));
+  const cheapest = costs.length ? costs[costs.length - 1] : null;
+  const parts = pitch?.parts || [];
+  const specs = pitch?.specs || [];
+  const spec = (label: string) => specs.find((item) => item.label === label)?.value;
   const socials = [
     launch.twitter && { label: "X", href: launch.twitter },
     launch.telegram && { label: "Telegram", href: launch.telegram },
   ].filter(Boolean) as { label: string; href: string }[];
 
-  const sections: DeckSection[] = [];
+  const facts = [
+    pitch?.estimated_cost_usd && { label: "Prototype parts", value: <CountUp value={pitch.estimated_cost_usd} format={money} />, note: "for one unit" },
+    cheapest && { label: `Each at ${cheapest.volume}`, value: <CountUp value={cheapest.total} format={money} />, note: cheapest.tooling ? "estimate, with tooling" : "rough estimate" },
+    spec("Parts") && { label: "Parts", value: <CountUp value={Number(spec("Parts"))} format={(value) => String(Math.round(value))} />, note: "inside" },
+    spec("Size") && { label: "Size", value: spec("Size"), note: "outside" },
+    spec("Build steps") && { label: "Build steps", value: <CountUp value={Number(spec("Build steps"))} format={(value) => String(Math.round(value))} />, note: spec("Difficulty") || "to assemble" },
+  ].filter(Boolean).slice(0, 4) as { label: string; value: ReactNode; note: string }[];
+
+  const sheets: Sheet[] = [];
   if (copy?.problem) {
-    sections.push({ id: "problem", title: "The problem", content: <p className={`${bodyText} text-base`}>{copy.problem}</p> });
+    sheets.push({ id: "problem", label: "Problem", title: "The problem", content: <p className="pd-statement pd-item">{copy.problem}</p> });
   }
   if (description || highlights.length) {
-    sections.push({
+    sheets.push({
       id: "product",
-      title: "The product",
+      label: "Product",
+      title: "What it does",
       content: (
-        <div className="space-y-5">
-          {description && <p className={bodyText}>{description}</p>}
+        <>
           {highlights.length > 0 && (
-            <ul className="grid gap-3 sm:grid-cols-2">
-              {highlights.map((item) => (
-                <li key={item} className={`${card} p-4 text-sm leading-6 text-[var(--forma-text-body)]`}>{item}</li>
+            <ul className="pd-checks">
+              {highlights.map((item, index) => (
+                <li key={item} className="pd-item" style={order(index)}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l5 5L20 6" pathLength="1" /></svg>
+                  {item}
+                </li>
               ))}
             </ul>
           )}
-        </div>
+          {description && description !== copy?.pitch && (
+            <details className="pd-more pd-item" style={order(highlights.length)} open={!highlights.length}>
+              <summary>Full description</summary>
+              <p>{description}</p>
+            </details>
+          )}
+        </>
       ),
     });
   }
-  if (howItWorks.length) {
-    sections.push({
+  if (steps.length) {
+    sheets.push({
       id: "how-it-works",
-      title: "How it works",
+      label: "How it works",
+      title: `How it works, in ${steps.length} step${steps.length === 1 ? "" : "s"}`,
       content: (
-        <ol className="space-y-3">
-          {howItWorks.map((step, index) => (
-            <li key={step} className="flex gap-3 text-sm leading-6 text-[var(--forma-text-body)]">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[rgb(255_181_71/0.15)] font-mono text-[11px] text-[#ffb547]">
-                {index + 1}
-              </span>
-              <span className="pt-0.5">{step}</span>
-            </li>
+        <ol className="pd-steps">
+          {steps.map((step, index) => (
+            <li key={step} style={order(index)}><span aria-hidden="true">{index + 1}</span><p>{step}</p></li>
           ))}
         </ol>
       ),
     });
   }
   if (model) {
-    sections.push({
+    sheets.push({
       id: "model",
-      title: "See it in 3D",
+      label: "3D model",
+      title: "Look inside",
       content: (
-        <div>
-          <p className="mb-4 text-sm text-[var(--forma-text-secondary)]">Drag to turn it around, and switch to Internal to see what&apos;s inside.</p>
+        <>
+          <p className="pd-note">Drag to turn it around. Switch to Internal to see where the parts sit.</p>
           <ProductModelViewer model={model} />
-        </div>
+        </>
       ),
     });
   }
-  if (copy?.use_cases?.length) {
-    sections.push({
+  if (copy?.use_cases?.length || copy?.target_market || copy?.audience) {
+    sheets.push({
       id: "use-cases",
-      title: "Use cases",
+      label: "Who it's for",
+      title: "Who it's for",
       content: (
-        <div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {copy.use_cases.map((useCase) => (
-              <div key={useCase.title} className={`${card} p-5`}>
-                <h3 className="text-sm font-semibold text-[var(--forma-text-strong)]">{useCase.title}</h3>
-                <p className="mt-2 text-sm leading-6 text-[var(--forma-text-secondary)]">{useCase.detail}</p>
-              </div>
-            ))}
-          </div>
-          {copy.audience && (
-            <p className="mt-4 text-sm text-[var(--forma-text-secondary)]">
-              <span className="font-semibold text-[var(--forma-text-strong)]">Who it&apos;s for: </span>
-              {copy.audience}
-            </p>
+        <>
+          {(copy.audience || copy.target_market) && (
+            <dl className="pd-who">
+              {copy.audience && <div className="pd-item"><dt>Users</dt><dd>{copy.audience}</dd></div>}
+              {copy.target_market && <div className="pd-item" style={order(1)}><dt>Market</dt><dd>{copy.target_market}</dd></div>}
+            </dl>
           )}
-        </div>
+          {copy.use_cases && copy.use_cases.length > 0 && (
+            <div className="pd-uses">
+              {copy.use_cases.map((useCase, index) => (
+                <div key={useCase.title} className="pd-item" style={order(index + 2)}>
+                  <h3>{useCase.title}</h3>
+                  <p>{useCase.detail}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
       ),
     });
   }
-  if (copy?.target_market) {
-    sections.push({ id: "market", title: "Market", content: <p className={bodyText}>{copy.target_market}</p> });
-  }
-  if (pitch?.specs?.length || materials.length) {
-    sections.push({
-      id: "specs",
-      title: "Specs & materials",
+  if (costs.length || pitch?.estimated_cost_usd) {
+    sheets.push({
+      id: "costs",
+      label: "Cost to make",
+      title: cheapest ? `About ${money(cheapest.total)} each at ${cheapest.volume}` : `About ${money(pitch!.estimated_cost_usd!)} in parts`,
       content: (
-        <div className="grid gap-6 lg:grid-cols-2">
-          {pitch?.specs && pitch.specs.length > 0 && (
-            <dl className={`${card} divide-y divide-[var(--forma-border)]`}>
-              {pitch.specs.map((spec) => (
-                <div key={spec.label} className="grid grid-cols-[8rem_1fr] gap-3 px-4 py-2.5 text-sm">
-                  <dt className="text-[var(--forma-text-muted)]">{spec.label}</dt>
-                  <dd className="break-words text-[var(--forma-text-strong)]">{spec.value}</dd>
+        <>
+          {costs.length > 0 && (
+            <figure className="pd-costs">
+              <figcaption>
+                <span><i className="is-unit" /> Making one unit</span>
+                {costs.some((row) => row.tooling > 0) && <span><i className="is-tooling" /> Share of one-time tooling</span>}
+              </figcaption>
+              {costs.map((row) => (
+                <div key={row.volume} className="pd-cost">
+                  <div className="pd-cost__head"><span>{row.volume}</span><b><CountUp value={row.total} format={money} /> each</b></div>
+                  <div className="pd-cost__track" aria-hidden="true">
+                    <i className="is-unit" style={{ width: `${(row.unit / priciest) * 100}%` }} />
+                    {row.tooling > 0 && <i className="is-tooling" style={{ width: `${(row.tooling / priciest) * 100}%` }} />}
+                  </div>
+                  <p>
+                    {row.tooling > 0 && `${money(row.unit)} to make, plus ${money(row.tooling)} of tooling. `}
+                    {row.notes}
+                  </p>
                 </div>
+              ))}
+            </figure>
+          )}
+          <dl className="pd-figures">
+            {pitch?.estimated_cost_usd ? <div className="pd-item"><dt>One prototype</dt><dd>{money(pitch.estimated_cost_usd)}</dd><span>parts only, bought one at a time</span></div> : null}
+            {copy?.tooling_cost_usd ? <div className="pd-item" style={order(1)}><dt>One-time tooling</dt><dd>{money(copy.tooling_cost_usd)}</dd><span>moulds and fixtures, paid once</span></div> : null}
+          </dl>
+          {copy?.manufacturing_notes?.length ? <BulletList items={copy.manufacturing_notes} /> : null}
+          <p className="pd-note">Rough engineering estimates from the design, not supplier quotes.</p>
+        </>
+      ),
+    });
+  }
+  if (parts.length) {
+    sheets.push({ id: "parts", label: "Parts", title: partsHeadline(parts), content: <PartsTable parts={parts} /> });
+  }
+  if (specs.length || materials.length) {
+    sheets.push({
+      id: "specs",
+      label: "Specs",
+      title: "Specs and materials",
+      content: (
+        <div className="pd-specs">
+          {specs.length > 0 && (
+            <dl>
+              {specs.map((item, index) => (
+                <div key={item.label} className="pd-item" style={order(index)}><dt>{item.label}</dt><dd>{shortSpec(item.value)}</dd></div>
               ))}
             </dl>
           )}
-          {materials.length > 0 && (
-            <ul className="space-y-2 text-sm leading-6 text-[var(--forma-text-body)]">
-              {materials.map((item) => (
-                <li key={item} className="flex gap-2">
-                  <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#ffb547]" aria-hidden="true" />
-                  {item}
-                </li>
-              ))}
-            </ul>
-          )}
+          {materials.length > 0 && <div><h3>Made from</h3><BulletList items={materials} /></div>}
         </div>
       ),
     });
   }
-  if (pitch?.estimated_cost_usd || estimates.length) {
-    sections.push({
-      id: "costs",
-      title: "Cost to make",
+  if (pitch?.build_steps?.length) {
+    sheets.push({
+      id: "build",
+      label: "Build plan",
+      title: `Built in ${pitch.build_steps.length} steps`,
       content: (
-        <div className="space-y-5">
-          <div className="grid gap-3 sm:grid-cols-3">
-            {pitch?.estimated_cost_usd ? (
-              <div className={`${card} p-4`}>
-                <div className="text-[11px] uppercase tracking-[0.12em] text-[var(--forma-text-muted)]">Prototype parts</div>
-                <div className="mt-1 text-2xl font-semibold text-[var(--forma-text-strong)]">{money(pitch.estimated_cost_usd)}</div>
-                <div className="mt-1 text-xs text-[var(--forma-text-muted)]">one unit, off-the-shelf parts</div>
-              </div>
-            ) : null}
-            {estimates.map((estimate) => (
-              <div key={estimate.volume} className={`${card} p-4`}>
-                <div className="text-[11px] uppercase tracking-[0.12em] text-[var(--forma-text-muted)]">Per unit at {estimate.volume}</div>
-                <div className="mt-1 text-2xl font-semibold text-[#ffb547]">{money(estimate.unit_cost_usd)}</div>
-                {estimate.notes && <div className="mt-1 text-xs leading-5 text-[var(--forma-text-muted)]">{estimate.notes}</div>}
-              </div>
-            ))}
-          </div>
-          {copy?.tooling_cost_usd ? (
-            <p className="text-sm text-[var(--forma-text-secondary)]">
-              <span className="font-semibold text-[var(--forma-text-strong)]">One-time tooling: </span>
-              about {money(copy.tooling_cost_usd)} for moulds and fixtures.
-            </p>
-          ) : null}
-          {copy?.manufacturing_notes && copy.manufacturing_notes.length > 0 && (
-            <ul className="space-y-2 text-sm leading-6 text-[var(--forma-text-body)]">
-              {copy.manufacturing_notes.map((note) => (
-                <li key={note} className="flex gap-2">
-                  <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#ffb547]" aria-hidden="true" />
-                  {note}
-                </li>
-              ))}
-            </ul>
-          )}
-          <p className="text-[11px] text-[var(--forma-text-muted)]">Rough engineering estimates from the design, not supplier quotes.</p>
-        </div>
+        <ol className="pd-build">
+          {pitch.build_steps.map((step, index) => <li key={`${index}-${step}`} className="pd-item" style={order(Math.min(index, 10))}>{step}</li>)}
+        </ol>
       ),
     });
   }
-  if (pitch?.parts?.length) {
-    sections.push({
-      id: "parts",
-      title: "Inside the build",
-      content: (
-        <ul className="grid gap-2 sm:grid-cols-2">
-          {pitch.parts.map((part) => (
-            <li key={part.name} className={`${card} flex items-center justify-between gap-3 px-4 py-3 text-sm`}>
-              <span className="min-w-0">
-                <span className="block truncate text-[var(--forma-text-strong)]">{part.name}</span>
-                {part.category && <span className="block truncate text-[11px] text-[var(--forma-text-muted)]">{part.category}</span>}
-              </span>
-              {part.count > 1 && <span className="shrink-0 font-mono text-xs text-[var(--forma-text-muted)]">×{part.count}</span>}
-            </li>
-          ))}
-        </ul>
-      ),
+
+  const sheetKey = sheets.map((sheet) => sheet.id).join(" ");
+  useEffect(() => {
+    if (!("IntersectionObserver" in window)) return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => entries.forEach((entry) => entry.isIntersecting && setActive(entry.target.id)),
+      { rootMargin: "-35% 0px -60% 0px" },
+    );
+    ["cover", ...sheetKey.split(" ")].forEach((id) => {
+      const element = document.getElementById(id);
+      if (element) observer.observe(element);
     });
-  }
+    return () => observer.disconnect();
+  }, [sheetKey]);
+
+  const index = [{ id: "cover", label: "Overview" }, ...sheets];
+  const position = Math.max(0, index.findIndex((item) => item.id === active));
 
   return (
-    <div className="min-h-[100dvh] bg-[var(--forma-page)] text-[var(--forma-text)]">
-      <header className="sticky top-0 z-30 border-b border-[var(--forma-border)] bg-[rgb(var(--forma-chrome-rgb)/0.9)] backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <Link href="/" className="flex items-center gap-2 text-sm font-semibold text-[var(--forma-text-strong)]">
-            <CaidLogo className="h-6 w-7" />
-            Bluebuild
-          </Link>
-          <a href={launch.pump_url} target="_blank" rel="noreferrer" className="connect-wallet-button">
-            Buy ${launch.symbol} on pump.fun
-          </a>
-        </div>
+    <div className="pd-root" ref={root}>
+      <header className="pd-bar">
+        <Link href="/" aria-label="Bluebuild home"><Wordmark height={24} /></Link>
+        <span className="pd-bar__where" aria-hidden="true">{position + 1}/{index.length} · {index[position].label}</span>
+        <a href={launch.pump_url} target="_blank" rel="noreferrer" className="pd-btn is-amber">Buy ${launch.symbol}</a>
+        <i className="pd-bar__progress" aria-hidden="true" style={{ transform: `scaleX(${(position + 1) / index.length})` }} />
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 pb-16 pt-8 sm:px-6 sm:pt-12">
-        <section className="grid items-center gap-8 lg:grid-cols-[1.05fr_1fr]">
-          <div className="min-w-0">
-            <div className="flex items-center gap-3">
-              {/* eslint-disable-next-line @next/next/no-img-element -- coin logo from public storage */}
-              <img src={launch.image_url} alt="" className="h-12 w-12 rounded-xl border border-[var(--forma-border)] object-cover" />
-              <div className="min-w-0">
-                <div className="truncate text-sm font-semibold text-[var(--forma-text-strong)]">{launch.name}</div>
-                <div className="font-mono text-xs text-[#ffb547]">${launch.symbol} · Pitch deck</div>
+      <div className="pd-layout">
+        <nav className="pd-index" aria-label="Pitch deck contents">
+          {index.map((item, itemIndex) => (
+            <a key={item.id} href={`#${item.id}`} aria-current={item.id === active ? "true" : undefined}>
+              <span>{String(itemIndex + 1).padStart(2, "0")}</span>{item.label}
+            </a>
+          ))}
+        </nav>
+
+        <main className="pd-main">
+          <section id="cover" className="pd-cover">
+            <div className="pd-cover__text">
+              <div className="pd-coin">
+                {/* eslint-disable-next-line @next/next/no-img-element -- coin logo from public storage */}
+                <img src={launch.image_url} alt="" />
+                <span><b>{launch.name}</b>${launch.symbol} · Pitch deck</span>
+              </div>
+              <h1>{title.replace(/(\S)-(?=\S)/g, "$1\u2011")}</h1>
+              {tagline && <p className="pd-cover__tagline">{tagline}</p>}
+              {copy?.pitch && <p className="pd-cover__pitch">{copy.pitch}</p>}
+              <div className="pd-actions">
+                <a href={launch.pump_url} target="_blank" rel="noreferrer" className="pd-btn is-amber is-big">
+                  View on pump.fun <ArrowUpRight size={17} aria-hidden="true" />
+                </a>
+                {socials.map((social) => (
+                  <a key={social.href} href={social.href} target="_blank" rel="noreferrer nofollow" className="pd-btn is-big">{social.label}</a>
+                ))}
+              </div>
+              <div className="pd-contract">
+                <span>Contract</span>
+                <code title={launch.mint}>{launch.mint.slice(0, 6)}…{launch.mint.slice(-6)}</code>
+                <CopyButton value={launch.mint} label="Copy contract address" />
               </div>
             </div>
-            <h1 className="mt-6 break-words text-3xl font-semibold leading-tight tracking-tight text-[var(--forma-text-strong)] sm:text-5xl">
-              {title}
-            </h1>
-            {tagline && <p className="mt-4 max-w-xl text-lg leading-8 text-[var(--forma-text-body)]">{tagline}</p>}
-            {copy?.pitch && <p className="mt-4 max-w-xl text-sm leading-7 text-[var(--forma-text-secondary)]">{copy.pitch}</p>}
-            <div className="mt-6 flex flex-wrap items-center gap-3">
-              <a href={launch.pump_url} target="_blank" rel="noreferrer" className="connect-wallet-button">
-                View on pump.fun
-                <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-              </a>
-              {pitch?.project_id && (
-                <Link
-                  href={`/project/${encodeURIComponent(pitch.project_id)}`}
-                  className="inline-flex h-11 items-center gap-1.5 rounded-lg border border-[var(--forma-border)] px-4 text-sm font-medium text-[var(--forma-text-strong)] transition hover:border-[var(--forma-text-muted)]"
-                >
-                  See the full build plan
-                </Link>
+
+            <div className="pd-views">
+              <span className="craft-tape pd-views__tape" aria-hidden="true" />
+              <button type="button" className="pd-views__main" onClick={() => setLightboxIndex(Math.min(view, images.length - 1))} aria-label={`Open ${shown.label} full size`}>
+                {/* eslint-disable-next-line @next/next/no-img-element -- product render from public storage */}
+                <img key={shown.url} src={shown.url} alt={shown.label} />
+                <span><Maximize2 size={13} aria-hidden="true" /> {shown.label}</span>
+              </button>
+              {images.length > 1 && (
+                <div className="pd-views__tabs">
+                  {images.map((image, imageIndex) => (
+                    <button key={image.url} type="button" aria-pressed={imageIndex === view} onClick={() => setView(imageIndex)}>
+                      {/* eslint-disable-next-line @next/next/no-img-element -- product render from public storage */}
+                      <img src={image.url} alt="" />
+                      {image.label}
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
-            <div className="mt-5 flex flex-wrap items-center gap-2 text-xs text-[var(--forma-text-muted)]">
-              <span>Contract</span>
-              <code className="rounded-md border border-[var(--forma-border)] bg-[var(--forma-surface)] px-2 py-1 font-mono text-[var(--forma-text-strong)]" title={launch.mint}>
-                {shortAddress(launch.mint)}
-              </code>
-              <CopyButton value={launch.mint} label="Copy contract address" />
-              {socials.map((social) => (
-                <a key={social.href} href={social.href} target="_blank" rel="noreferrer nofollow" className="rounded-md border border-[var(--forma-border)] px-2 py-1 text-[var(--forma-text-strong)] hover:border-[var(--forma-text-muted)]">
-                  {social.label}
-                </a>
-              ))}
-            </div>
-          </div>
 
-          <button
-            type="button"
-            onClick={() => setLightboxIndex(0)}
-            className="group relative block overflow-hidden rounded-2xl border border-[var(--forma-border)] bg-[var(--forma-surface-muted)] text-left"
-            aria-label={`Open ${images[0].label} full size`}
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element -- product render from public storage */}
-            <img src={images[0].url} alt={images[0].label} className="aspect-[4/3] w-full object-cover transition duration-500 group-hover:scale-[1.02]" />
-            <span className="absolute bottom-3 right-3 flex items-center gap-1.5 rounded-md bg-black/55 px-2 py-1 text-[11px] font-medium text-white backdrop-blur">
-              <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
-              View full size
-            </span>
-          </button>
-        </section>
-
-        {images.length > 1 && (
-          <section className={`mt-6 grid grid-cols-2 gap-3 ${images.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-4"}`} aria-label="Product images">
-            {images.map((image, index) => (
-              <button
-                key={image.url}
-                type="button"
-                onClick={() => setLightboxIndex(index)}
-                className="overflow-hidden rounded-xl border border-[var(--forma-border)] bg-[var(--forma-surface-muted)] text-left transition hover:border-[var(--forma-text-muted)]"
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element -- product render from public storage */}
-                <img src={image.url} alt={image.label} className="aspect-[4/3] w-full object-cover" />
-                <div className="truncate px-2.5 py-2 text-[11px] font-medium text-[var(--forma-text-secondary)]">{image.label}</div>
-              </button>
-            ))}
+            {facts.length > 0 && (
+              <dl className="pd-facts" style={{ "--facts": facts.length } as CSSProperties}>
+                {facts.map((fact) => <div key={fact.label}><dt>{fact.label}</dt><dd>{fact.value}</dd><span>{fact.note}</span></div>)}
+              </dl>
+            )}
           </section>
-        )}
 
-        <div className="mt-14 space-y-10">
-          {sections.map((section, index) => (
-            <DeckSlide key={section.id} number={index + 1} section={section} />
+          {sheets.map((sheet, sheetIndex) => (
+            <section key={sheet.id} id={sheet.id} className="pd-sheet" data-sheet aria-labelledby={`${sheet.id}-title`}>
+              <div className="pd-sheet__label"><span>{String(sheetIndex + 2).padStart(2, "0")}</span>{sheet.label}</div>
+              <h2 id={`${sheet.id}-title`}>{sheet.title}</h2>
+              {sheet.content}
+            </section>
           ))}
-        </div>
 
-        <section className={`${card} mt-14 flex flex-col items-start gap-4 p-6 sm:flex-row sm:items-center sm:justify-between`}>
-          <div>
-            <h2 className="text-lg font-semibold text-[var(--forma-text-strong)]">Have your own product idea?</h2>
-            <p className="mt-1 text-sm text-[var(--forma-text-secondary)]">Describe it in one sentence and Bluebuild draws the parts, wiring, 3D model and build steps.</p>
-          </div>
-          <Link href="/app" className="connect-wallet-button shrink-0">
-            Design yours on Bluebuild
-          </Link>
-        </section>
+          <section className="pd-end">
+            <div>
+              <h2>Have your own product idea?</h2>
+              <p>Describe it in one sentence and Bluebuild draws the parts, wiring, 3D model and build steps.</p>
+            </div>
+            <Link href="/app" className="pd-btn is-big">Design yours on Bluebuild</Link>
+          </section>
 
-        <footer className="mt-10 space-y-2 border-t border-[var(--forma-border)] pt-6 text-[11px] leading-5 text-[var(--forma-text-muted)]">
-          <p>
-            This pitch deck was generated by Bluebuild from the design when its community coin launched. The coin was created by the
-            designer from their own wallet on pump.fun. Bluebuild doesn&apos;t endorse or promote it, takes no fee, and has no control
-            over it. Cost figures are rough estimates. Crypto assets are risky and can lose all their value.
-          </p>
-          <p>Bluebuild is an independent open-source project. Not affiliated with Blueprint.io.</p>
-        </footer>
-      </main>
+          <footer className="pd-foot">
+            <p>
+              This pitch deck was generated by Bluebuild from the design when its community coin launched. The coin was created by the
+              designer from their own wallet on pump.fun. Bluebuild doesn&apos;t endorse or promote it, takes no fee, and has no control
+              over it. Cost figures are rough estimates. Crypto assets are risky and can lose all their value.
+            </p>
+            <p>Bluebuild is an independent open-source project. Not affiliated with Blueprint.io.</p>
+          </footer>
+        </main>
+      </div>
 
       {lightboxIndex !== null && (
         <ImageLightbox

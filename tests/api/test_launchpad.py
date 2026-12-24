@@ -230,6 +230,24 @@ class LaunchpadEndpointTests(unittest.TestCase):
         self.assertEqual(200, self.client.get(pitch["images"][0]["url"].removeprefix("http://testserver")).status_code)
         self.assertEqual(404, self.client.get("/launchpad/coins/9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin").status_code)
 
+    def test_coin_details_go_to_ipfs_when_it_is_set_up_and_fall_back_when_it_fails(self) -> None:
+        cid = "bafkrei" + "a" * 52
+        reply = type("Reply", (), {"raise_for_status": lambda self: None, "json": lambda self: {"data": {"cid": cid}}})()
+        real_env = launchpad._env
+
+        def env(name, default=None):
+            return "test-token" if name == "PINATA_JWT" else real_env(name, default)
+
+        with patch.object(launchpad, "_env", side_effect=env), patch.object(launchpad.httpx, "post", return_value=reply) as post:
+            pinned = self.client.post("/launchpad/projects/project-1/prepare", json=launch_payload()).json()
+        self.assertEqual(f"https://ipfs.io/ipfs/{cid}", pinned["metadata_uri"])
+        self.assertIn(f"https://ipfs.io/ipfs/{cid}".encode(), post.call_args.kwargs["files"]["file"][1])
+
+        with patch.object(launchpad, "_env", side_effect=env), patch.object(launchpad.httpx, "post", side_effect=RuntimeError("down")):
+            fallback = self.client.post("/launchpad/projects/project-1/prepare", json=launch_payload())
+        self.assertEqual(200, fallback.status_code, fallback.text)
+        self.assertTrue(fallback.json()["metadata_uri"].startswith("http://testserver"))
+
     def test_launches_from_a_local_copy_are_refused(self) -> None:
         refused = self.client.post(
             "/launchpad/projects/project-1/prepare",
@@ -282,6 +300,29 @@ class ProductPageSnapshotTests(unittest.TestCase):
         self.assertEqual([{"name": "LED", "category": "", "count": 2}, {"name": "ESP32", "category": "Microcontroller", "count": 1}], snapshot["parts"])
         self.assertNotIn("Operating voltage", [spec["label"] for spec in snapshot["specs"]])
         self.assertIn({"label": "Parts", "value": "3"}, snapshot["specs"])
+
+    def test_parts_take_names_prices_and_reasons_from_the_design(self) -> None:
+        definition = {"part_definition_id": "P1", "name": "OLED display", "category": "Display", "unit_price": 2.5}
+        ir = {
+            "components": [{"ref_des": "D1", "part_definition_id": "P1"}, {"ref_des": "D2", "part_definition_id": "P1"}],
+            "part_definitions": [definition],
+            "assembly": [{"title": "Print the case"}, {"title": ""}],
+        }
+        from_components = pitch.snapshot_design(ir, "p1")
+        ir["bom"] = [
+            {"part_definition_id": "P1", "quantity": 2, "extended_price": 5.0, "rationale": "Shows the current temperature at a glance. Uses I2C."},
+            {"name": "Screw", "quantity": 4},
+        ]
+        from_bom = pitch.snapshot_design(ir, "p1")
+
+        self.assertEqual([{"name": "OLED display", "category": "Display", "count": 2, "cost_usd": 5.0}], from_components["parts"])
+        self.assertEqual("OLED display", from_components["components"][0]["name"])
+        self.assertEqual(["Print the case"], from_components["build_steps"])
+        self.assertEqual(
+            {"name": "OLED display", "category": "Display", "count": 2, "cost_usd": 5.0, "why": "Shows the current temperature at a glance."},
+            from_bom["parts"][0],
+        )
+        self.assertEqual({"name": "Screw", "category": "", "count": 4}, from_bom["parts"][1])
 
     def test_images_are_re_encoded_and_bad_ones_skipped(self) -> None:
         stored = {}

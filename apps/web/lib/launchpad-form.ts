@@ -47,7 +47,8 @@ export function suggestCoinName(title: string): string {
   const cut = limitCoinName(plain);
   if (cut === plain) return plain;
   const wholeWords = plain[cut.length] === " " || !cut.includes(" ") ? cut : cut.slice(0, cut.lastIndexOf(" "));
-  return wholeWords.replace(/[\s\-:,;|&(]+$/, "") || cut.trim();
+  // A cut can leave "Handheld with" or "Whiteboard - a", so drop the dangling words too.
+  return wholeWords.replace(/(?:[\s\-:,;|&(+]+(?:a|an|the|and|or|with|for|of|to|in|on|by|from|that|using)?)+$/i, "") || cut.trim();
 }
 
 /** The coin's website is always its Bluebuild pitch deck, so it isn't part of the form. */

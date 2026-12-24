@@ -22,7 +22,9 @@ test("the form starts from the design with optional links empty", () => {
 });
 
 test("coin names fit pump.fun's 32 byte limit", () => {
-  assert.equal(defaultLaunchForm("InkSync Smart Whiteboard \u2014 a wall whiteboard", "").name, "InkSync Smart Whiteboard - a");
+  assert.equal(defaultLaunchForm("InkSync Smart Whiteboard \u2014 a wall whiteboard", "").name, "InkSync Smart Whiteboard");
+  assert.equal(defaultLaunchForm("Compact USB-C Handheld with Color LCD and Buttons", "").name, "Compact USB-C Handheld");
+  assert.equal(defaultLaunchForm("Lamp to go with", "").name, "Lamp to go with");
   for (const title of ["\u{1F680}".repeat(20), "\u00e9".repeat(40), "x".repeat(50), "Smart Bottle"]) {
     const { name } = defaultLaunchForm(title, "");
     assert.ok(name && coinNameBytes(name) <= 32 && !name.includes("\ufffd"), title);

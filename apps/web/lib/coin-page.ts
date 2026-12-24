@@ -4,6 +4,7 @@ import { webConfig } from "./config";
 import type { LaunchedCoin } from "./launchpad";
 
 export type PitchSpec = { label: string; value: string };
+export type PitchPart = { name: string; category: string; count: number; cost_usd?: number; why?: string };
 export type PitchImage = { url: string; label: string };
 export type PitchCopy = {
   tagline?: string;
@@ -28,7 +29,8 @@ export type CoinPitch = {
   estimated_cost_usd?: number | null;
   features?: string[];
   specs?: PitchSpec[];
-  parts?: { name: string; category: string; count: number }[];
+  parts?: PitchPart[];
+  build_steps?: string[];
   fabrication?: string[];
   subsystems?: { name: string; purpose: string }[];
   product_model?: unknown;

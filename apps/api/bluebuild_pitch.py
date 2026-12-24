@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 MAX_PITCH_IMAGES = 4
 PITCH_IMAGE_SIZE = 1600
+MAX_PITCH_PARTS = 24
 
 
 class PitchUseCase(BaseModel):
@@ -80,16 +81,51 @@ def _dimensions_label(dimensions: Any) -> Optional[str]:
     return f"{x:g} × {y:g} × {z:g} mm"
 
 
-def _parts_summary(components: List[Any]) -> List[Dict[str, Any]]:
+def _price(value: Any) -> Optional[float]:
+    return round(float(value), 2) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
+
+
+def _first_sentence(value: Any, limit: int) -> str:
+    text = _text(value, 1000)
+    end = next((i for i in range(1, len(text) - 1) if text[i] in ".!?" and text[i + 1] == " " and i >= 24), None)
+    sentence = text[: end + 1] if end else text
+    return sentence if len(sentence) <= limit else sentence[:limit].rsplit(" ", 1)[0].rstrip(" ,;:(") + "…"
+
+
+def _definitions(ir: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    return {str(_dict(item).get("part_definition_id")): _dict(item) for item in _list(ir.get("part_definitions"))}
+
+
+def _part_name(item: Dict[str, Any], definitions: Dict[str, Dict[str, Any]]) -> str:
+    """Parts in a design point at a shared definition, which is where the readable name lives."""
+    source = definitions.get(str(item.get("part_definition_id")), {})
+    return _text(item.get("name") or source.get("name") or item.get("part_number") or source.get("part_number"), 80)
+
+
+def _parts_summary(ir: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Each distinct part with how many, what it costs and why it's there, dearest first."""
+    definitions = _definitions(ir)
     grouped: Dict[str, Dict[str, Any]] = {}
-    for component in components:
-        item = _dict(component)
-        name = _text(item.get("name") or item.get("part_number"), 80)
+    lines = [_dict(line) for line in _list(ir.get("bom"))] or [_dict(item) for item in _list(ir.get("components"))]
+    for line in lines:
+        source = definitions.get(str(line.get("part_definition_id")), {})
+        name = _part_name(line, definitions)
         if not name:
             continue
-        entry = grouped.setdefault(name, {"name": name, "category": _text(item.get("category"), 40), "count": 0})
-        entry["count"] += 1  # components are already expanded to one entry per physical part
-    return sorted(grouped.values(), key=lambda entry: (-entry["count"], entry["name"]))[:16]
+        quantity = line.get("quantity")
+        count = int(quantity) if isinstance(quantity, (int, float)) and quantity >= 1 else 1
+        unit = _price(line.get("unit_price")) or _price(source.get("unit_price"))
+        cost = _price(line.get("extended_price")) or (round(unit * count, 2) if unit else None)
+        entry = grouped.setdefault(
+            name, {"name": name, "category": _text(line.get("category") or source.get("category"), 40), "count": 0}
+        )
+        entry["count"] += count
+        if cost:
+            entry["cost_usd"] = round(entry.get("cost_usd", 0) + cost, 2)
+        why = _first_sentence(line.get("rationale"), 170)
+        if why and "why" not in entry:
+            entry["why"] = why
+    return sorted(grouped.values(), key=lambda entry: (-entry.get("cost_usd", 0), -entry["count"], entry["name"]))[:MAX_PITCH_PARTS]
 
 
 def snapshot_design(ir: Dict[str, Any], project_id: str) -> Dict[str, Any]:
@@ -99,6 +135,7 @@ def snapshot_design(ir: Dict[str, Any], project_id: str) -> Dict[str, Any]:
     mechanical = _dict(ir.get("mechanical"))
     metadata = _dict(ir.get("assembly_metadata"))
     components = _list(ir.get("components"))
+    definitions = _definitions(ir)
     specs = [
         {"label": "Size", "value": _dimensions_label(mechanical.get("render_dimensions"))},
         {"label": "Form", "value": _text(mechanical.get("physical_form"), 120)},
@@ -119,7 +156,10 @@ def snapshot_design(ir: Dict[str, Any], project_id: str) -> Dict[str, Any]:
         "estimated_cost_usd": round(float(estimated_cost), 2) if isinstance(estimated_cost, (int, float)) and estimated_cost > 0 else None,
         "features": [_text(item, 160) for item in _list(requirements.get("requirements"))[:8] if _text(item)],
         "specs": [spec for spec in specs if spec["value"]],
-        "parts": _parts_summary(components),
+        "parts": _parts_summary(ir),
+        "build_steps": [
+            _text(_dict(step).get("title"), 90) for step in _list(ir.get("assembly"))[:16] if _text(_dict(step).get("title"))
+        ],
         "fabrication": [_text(item, 200) for item in _list(mechanical.get("fabrication_details"))[:6] if _text(item)],
         "subsystems": [
             {"name": _text(_dict(node).get("name"), 80), "purpose": _text(_dict(node).get("purpose"), 200)}
@@ -133,7 +173,11 @@ def snapshot_design(ir: Dict[str, Any], project_id: str) -> Dict[str, Any]:
             if mechanical.get(key) is not None
         },
         "components": [
-            {"ref_des": _dict(item).get("ref_des"), "name": _dict(item).get("name"), "category": _dict(item).get("category")}
+            {
+                "ref_des": _dict(item).get("ref_des"),
+                "name": _part_name(_dict(item), definitions) or None,
+                "category": _dict(item).get("category") or definitions.get(str(_dict(item).get("part_definition_id")), {}).get("category"),
+            }
             for item in components[:60]
         ],
     }

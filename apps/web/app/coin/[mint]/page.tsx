@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import CoinProductPage from "../../../components/coin-product-page";
 import { fetchCoinPage } from "../../../lib/coin-page";
+import "../../pitch-deck.css";
 
 type CoinPageProps = { params: Promise<{ mint: string }> };
 
